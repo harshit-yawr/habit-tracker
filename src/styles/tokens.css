@@ -1,0 +1,232 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/jetbrains-mono";
+
+:root {
+  color-scheme: light;
+  --font-sans: 'Inter Variable', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Morning Paper (default light) */
+  --bg-canvas: #faf9f6;
+  --bg-sheet: #ffffff;
+  --bg-elevated: #ffffff;
+  --bg-subtle: #f4f2ec;
+  --bg-hover: #f0ede6;
+  --bg-weekend: #f5f3ee;
+  --bg-today-col: #eef8f3;
+  --bg-today-pill: #10b981;
+  --bg-crosshair: rgba(26, 26, 24, 0.035);
+  --bg-col-highlight: rgba(16, 185, 129, 0.07);
+  --bg-cell-empty-hover: rgba(26, 26, 24, 0.045);
+
+  --border-hairline: #eae7e0;
+  --border-strong: #d8d3c8;
+  --border-week: #d9d4c9;
+  --border-checkbox: #cfc9bc;
+
+  --text-primary: #1a1a18;
+  --text-secondary: #5e5c55;
+  --text-muted: #86837a;
+  --text-on-accent: #ffffff;
+
+  --accent: #10b981;
+  --accent-soft: rgba(16, 185, 129, 0.12);
+  --danger: #dc2626;
+  --danger-soft: rgba(220, 38, 38, 0.1);
+  --positive: #059669;
+  --negative: #dc2626;
+
+  --area-top-opacity: 0.24;
+  --area-bottom-opacity: 0.02;
+  --grid-chart-line: #efece5;
+
+  --shadow-popover: 0 12px 32px rgba(26, 26, 24, 0.12), 0 2px 6px rgba(26, 26, 24, 0.06);
+  --shadow-sheet: 0 1px 2px rgba(26, 26, 24, 0.03);
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* Midnight Desk (dark) */
+  --bg-canvas: #111113;
+  --bg-sheet: #17171a;
+  --bg-elevated: #1e1e22;
+  --bg-subtle: #1c1c20;
+  --bg-hover: #242429;
+  --bg-weekend: #1a1a1e;
+  --bg-today-col: #13231d;
+  --bg-today-pill: #10b981;
+  --bg-crosshair: rgba(255, 255, 255, 0.035);
+  --bg-col-highlight: rgba(16, 185, 129, 0.12);
+  --bg-cell-empty-hover: rgba(255, 255, 255, 0.06);
+
+  --border-hairline: #26262b;
+  --border-strong: #37373e;
+  --border-week: #34343c;
+  --border-checkbox: #3e3e47;
+
+  --text-primary: #f2f1ed;
+  --text-secondary: #b0aea6;
+  --text-muted: #7d7c75;
+  --text-on-accent: #ffffff;
+
+  --accent: #10b981;
+  --accent-soft: rgba(16, 185, 129, 0.18);
+  --danger: #f87171;
+  --danger-soft: rgba(248, 113, 113, 0.16);
+  --positive: #34d399;
+  --negative: #f87171;
+
+  --area-top-opacity: 0.32;
+  --area-bottom-opacity: 0.02;
+  --grid-chart-line: #232328;
+
+  --shadow-popover: 0 16px 40px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.35);
+  --shadow-sheet: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tactile checkbox animations */
+@keyframes tick-draw {
+  from {
+    stroke-dashoffset: 18;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes cell-pop {
+  0% {
+    transform: scale(0.84);
+  }
+  58% {
+    transform: scale(1.08);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes cell-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.65);
+  }
+  65% {
+    box-shadow: 0 0 0 6px rgba(16, 185, 129, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+  }
+}
+
+@keyframes month-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-tick-draw {
+  stroke-dasharray: 18;
+  stroke-dashoffset: 0;
+  animation: tick-draw 170ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-cell-pop {
+  animation: cell-pop 190ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.animate-cell-pulse {
+  animation: cell-pulse 900ms cubic-bezier(0.22, 1, 0.36, 1) 2;
+}
+
+.animate-month-in {
+  animation: month-in 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Crisp thin scrollbars for desktop */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
+/* Focus outline strictly for keyboard navigation */
+.focus-cell {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  z-index: 5;
+}
+
+/* Remove number input spinners inside Excel cells */
+input[type='number']::-webkit-inner-spin-button,
+input[type='number']::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type='number'] {
+  -moz-appearance: textfield;
+}
+
+/* Respect reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  .animate-tick-draw,
+  .animate-cell-pop,
+  .animate-cell-pulse,
+  .animate-month-in {
+    animation: none !important;
+  }
+  * {
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Recharts crisp overrides */
+.recharts-wrapper:focus,
+.recharts-surface:focus {
+  outline: none;
+}
