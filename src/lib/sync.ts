@@ -1,17 +1,18 @@
 import type { DateKey, Habit, Metric, MonthKey, TrackerStateV1 } from '../types/tracker';
-import { supabase } from './supabase';
+import { baseClient, getSyncedClient } from './supabase';
+
+export const PIN_STORAGE_KEY = 'gridline:pin:v1';
 
 export type SyncStatus =
-  | 'local'      // Not configured or signed out
-  | 'connecting' // Loading initial cloud state
-  | 'synced'     // Live realtime connected & clean
-  | 'syncing'    // Uploading local change
-  | 'offline'    // Network offline (changes queued locally)
-  | 'error';     // Auth/schema/network error
+  | 'local'      // Not connected / locked
+  | 'connecting' // Loading cloud state
+  | 'synced'     // Connected & clean
+  | 'syncing'    // Writing change
+  | 'offline'    // Network offline
+  | 'error';     // Network or DB error
 
 export interface RemoteHabitRow {
   id: string;
-  user_id: string;
   name: string;
   color: string;
   weekly_goal: number;
@@ -23,7 +24,6 @@ export interface RemoteHabitRow {
 
 export interface RemoteMetricRow {
   id: string;
-  user_id: string;
   name: string;
   kind: 'number' | 'time';
   unit: string;
@@ -38,21 +38,19 @@ export interface RemoteMetricRow {
 }
 
 export interface RemoteCheckRow {
-  user_id: string;
   date_key: string;
   habit_id: string;
   checked: boolean;
 }
 
 export interface RemoteMetricLogRow {
-  user_id: string;
   date_key: string;
   metric_id: string;
   value: number;
 }
 
 export interface RemotePreferencesRow {
-  user_id: string;
+  id: number;
   theme: 'light' | 'dark';
   time_format: '12h' | '24h';
 }
@@ -70,10 +68,9 @@ export function fromRemoteHabit(row: RemoteHabitRow): Habit {
   };
 }
 
-export function toRemoteHabit(habit: Habit, userId: string): RemoteHabitRow {
+export function toRemoteHabit(habit: Habit): RemoteHabitRow {
   return {
     id: habit.id,
-    user_id: userId,
     name: habit.name,
     color: habit.color,
     weekly_goal: habit.weeklyGoal,
@@ -101,10 +98,9 @@ export function fromRemoteMetric(row: RemoteMetricRow): Metric {
   };
 }
 
-export function toRemoteMetric(metric: Metric, userId: string): RemoteMetricRow {
+export function toRemoteMetric(metric: Metric): RemoteMetricRow {
   return {
     id: metric.id,
-    user_id: userId,
     name: metric.name,
     kind: metric.kind,
     unit: metric.unit,
@@ -119,7 +115,48 @@ export function toRemoteMetric(metric: Metric, userId: string): RemoteMetricRow 
   };
 }
 
-export async function fetchCloudState(userId: string): Promise<{
+/** Derive a deterministic channel suffix from the PIN using Web Crypto SHA-256. */
+export async function deriveChannelId(pin: string): Promise<string> {
+  const bytes = new TextEncoder().encode(`gridline-rt:${pin}`);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  const hex = Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  return `gridline-${hex.slice(0, 20)}`;
+}
+
+export async function checkPinConfigured(): Promise<boolean> {
+  if (!baseClient) return false;
+  const { data, error } = await baseClient.rpc('gridline_pin_status');
+  if (error) throw error;
+  return Boolean(data);
+}
+
+export async function setupRemotePin(pin: string): Promise<boolean> {
+  if (!baseClient) return false;
+  const { data, error } = await baseClient.rpc('gridline_setup_pin', { new_pin: pin });
+  if (error) throw error;
+  return Boolean(data);
+}
+
+export async function verifyRemotePin(pin: string): Promise<boolean> {
+  if (!baseClient) return false;
+  const { data, error } = await baseClient.rpc('gridline_verify_pin', { pin });
+  if (error) throw error;
+  return Boolean(data);
+}
+
+export async function changeRemotePin(oldPin: string, newPin: string): Promise<boolean> {
+  if (!baseClient) return false;
+  const { data, error } = await baseClient.rpc('gridline_change_pin', {
+    old_pin: oldPin,
+    new_pin: newPin,
+  });
+  if (error) throw error;
+  return Boolean(data);
+}
+
+export async function fetchCloudState(pin: string): Promise<{
   hasCloudData: boolean;
   prefs: RemotePreferencesRow | null;
   habits: Habit[];
@@ -127,14 +164,15 @@ export async function fetchCloudState(userId: string): Promise<{
   habitChecks: Record<DateKey, Record<string, true>>;
   metricLogs: Record<DateKey, Record<string, number>>;
 }> {
-  if (!supabase) throw new Error('Supabase client is not configured.');
+  const client = getSyncedClient(pin);
+  if (!client) throw new Error('Supabase is not configured.');
 
   const [prefsRes, habitsRes, metricsRes, checksRes, logsRes] = await Promise.all([
-    supabase.from('gridline_preferences').select('*').eq('user_id', userId).maybeSingle(),
-    supabase.from('gridline_habits').select('*').eq('user_id', userId).order('sort_order'),
-    supabase.from('gridline_metrics').select('*').eq('user_id', userId).order('sort_order'),
-    supabase.from('gridline_habit_checks').select('*').eq('user_id', userId),
-    supabase.from('gridline_metric_logs').select('*').eq('user_id', userId),
+    client.from('gridline_preferences').select('*').eq('id', 1).maybeSingle(),
+    client.from('gridline_habits').select('*').order('sort_order'),
+    client.from('gridline_metrics').select('*').order('sort_order'),
+    client.from('gridline_habit_checks').select('*'),
+    client.from('gridline_metric_logs').select('*'),
   ]);
 
   if (prefsRes.error) throw prefsRes.error;
@@ -176,86 +214,73 @@ export async function fetchCloudState(userId: string): Promise<{
   };
 }
 
-/** Upload a full local snapshot (used on first cloud sign-in or after import/restore). */
-export async function pushFullCloudState(userId: string, state: TrackerStateV1): Promise<void> {
-  if (!supabase) return;
+export async function pushFullCloudState(pin: string, state: TrackerStateV1): Promise<void> {
+  const client = getSyncedClient(pin);
+  if (!client) return;
+  const now = new Date().toISOString();
 
-  const prefsPayload: RemotePreferencesRow = {
-    user_id: userId,
+  await client.from('gridline_preferences').upsert({
+    id: 1,
     theme: state.theme,
     time_format: state.timeFormat,
-  };
+    updated_at: now,
+  });
 
-  const habitsPayload = state.habits.map((h) => toRemoteHabit(h, userId));
-  const metricsPayload = state.metrics.map((m) => toRemoteMetric(m, userId));
-
-  const checksPayload: RemoteCheckRow[] = [];
-  for (const [dk, entry] of Object.entries(state.habitChecks)) {
-    for (const [hid, checked] of Object.entries(entry)) {
-      if (checked) checksPayload.push({ user_id: userId, date_key: dk, habit_id: hid, checked: true });
-    }
+  if (state.habits.length > 0) {
+    await client
+      .from('gridline_habits')
+      .upsert(state.habits.map((h) => ({ ...toRemoteHabit(h), updated_at: now })));
+  }
+  if (state.metrics.length > 0) {
+    await client
+      .from('gridline_metrics')
+      .upsert(state.metrics.map((m) => ({ ...toRemoteMetric(m), updated_at: now })));
   }
 
-  const logsPayload: RemoteMetricLogRow[] = [];
+  const checks: Array<RemoteCheckRow & { updated_at: string }> = [];
+  for (const [dk, entry] of Object.entries(state.habitChecks)) {
+    for (const [hid, checked] of Object.entries(entry)) {
+      if (checked) checks.push({ date_key: dk, habit_id: hid, checked: true, updated_at: now });
+    }
+  }
+  if (checks.length > 0) {
+    await client.from('gridline_habit_checks').upsert(checks);
+  }
+
+  const logs: Array<RemoteMetricLogRow & { updated_at: string }> = [];
   for (const [dk, entry] of Object.entries(state.metricLogs)) {
     for (const [mid, val] of Object.entries(entry)) {
       if (typeof val === 'number' && Number.isFinite(val)) {
-        logsPayload.push({ user_id: userId, date_key: dk, metric_id: mid, value: val });
+        logs.push({ date_key: dk, metric_id: mid, value: val, updated_at: now });
       }
     }
   }
-
-  const now = new Date().toISOString();
-
-  await supabase.from('gridline_preferences').upsert({ ...prefsPayload, updated_at: now });
-  if (habitsPayload.length > 0) {
-    await supabase
-      .from('gridline_habits')
-      .upsert(habitsPayload.map((r) => ({ ...r, updated_at: now })));
-  }
-  if (metricsPayload.length > 0) {
-    await supabase
-      .from('gridline_metrics')
-      .upsert(metricsPayload.map((r) => ({ ...r, updated_at: now })));
-  }
-  if (checksPayload.length > 0) {
-    await supabase
-      .from('gridline_habit_checks')
-      .upsert(checksPayload.map((r) => ({ ...r, updated_at: now })));
-  }
-  if (logsPayload.length > 0) {
-    await supabase
-      .from('gridline_metric_logs')
-      .upsert(logsPayload.map((r) => ({ ...r, updated_at: now })));
+  if (logs.length > 0) {
+    await client.from('gridline_metric_logs').upsert(logs);
   }
 }
 
 export async function pushHabitCheckBatch(
-  userId: string,
+  pin: string,
   entries: Array<{ habitId: string; dateKey: DateKey; checked: boolean }>
 ): Promise<void> {
-  if (!supabase || entries.length === 0) return;
+  const client = getSyncedClient(pin);
+  if (!client || entries.length === 0) return;
   const now = new Date().toISOString();
+
   const toUpsert = entries
     .filter((e) => e.checked)
-    .map((e) => ({
-      user_id: userId,
-      date_key: e.dateKey,
-      habit_id: e.habitId,
-      checked: true,
-      updated_at: now,
-    }));
+    .map((e) => ({ date_key: e.dateKey, habit_id: e.habitId, checked: true, updated_at: now }));
   const toDelete = entries.filter((e) => !e.checked);
 
   if (toUpsert.length > 0) {
-    const { error } = await supabase.from('gridline_habit_checks').upsert(toUpsert);
+    const { error } = await client.from('gridline_habit_checks').upsert(toUpsert);
     if (error) throw error;
   }
   for (const d of toDelete) {
-    const { error } = await supabase
+    const { error } = await client
       .from('gridline_habit_checks')
       .delete()
-      .eq('user_id', userId)
       .eq('date_key', d.dateKey)
       .eq('habit_id', d.habitId);
     if (error) throw error;
@@ -263,24 +288,23 @@ export async function pushHabitCheckBatch(
 }
 
 export async function pushMetricLog(
-  userId: string,
+  pin: string,
   metricId: string,
   dateKey: DateKey,
   value: number | null
 ): Promise<void> {
-  if (!supabase) return;
+  const client = getSyncedClient(pin);
+  if (!client) return;
   if (value === null) {
-    const { error } = await supabase
+    const { error } = await client
       .from('gridline_metric_logs')
       .delete()
-      .eq('user_id', userId)
       .eq('date_key', dateKey)
       .eq('metric_id', metricId);
     if (error) throw error;
     return;
   }
-  const { error } = await supabase.from('gridline_metric_logs').upsert({
-    user_id: userId,
+  const { error } = await client.from('gridline_metric_logs').upsert({
     date_key: dateKey,
     metric_id: metricId,
     value,
@@ -289,68 +313,75 @@ export async function pushMetricLog(
   if (error) throw error;
 }
 
-export async function pushHabitRow(userId: string, habit: Habit): Promise<void> {
-  if (!supabase) return;
-  const { error } = await supabase
+export async function pushHabitRow(pin: string, habit: Habit): Promise<void> {
+  const client = getSyncedClient(pin);
+  if (!client) return;
+  const { error } = await client
     .from('gridline_habits')
-    .upsert({ ...toRemoteHabit(habit, userId), updated_at: new Date().toISOString() });
+    .upsert({ ...toRemoteHabit(habit), updated_at: new Date().toISOString() });
   if (error) throw error;
 }
 
-export async function pushHabitsBatch(userId: string, habits: Habit[]): Promise<void> {
-  if (!supabase || habits.length === 0) return;
+export async function pushHabitsBatch(pin: string, habits: Habit[]): Promise<void> {
+  const client = getSyncedClient(pin);
+  if (!client || habits.length === 0) return;
   const now = new Date().toISOString();
-  const { error } = await supabase
+  const { error } = await client
     .from('gridline_habits')
-    .upsert(habits.map((h) => ({ ...toRemoteHabit(h, userId), updated_at: now })));
+    .upsert(habits.map((h) => ({ ...toRemoteHabit(h), updated_at: now })));
   if (error) throw error;
 }
 
-export async function deleteHabitRow(userId: string, habitId: string): Promise<void> {
-  if (!supabase) return;
+export async function deleteHabitRow(pin: string, habitId: string): Promise<void> {
+  const client = getSyncedClient(pin);
+  if (!client) return;
   const [hRes, cRes] = await Promise.all([
-    supabase.from('gridline_habits').delete().eq('user_id', userId).eq('id', habitId),
-    supabase.from('gridline_habit_checks').delete().eq('user_id', userId).eq('habit_id', habitId),
+    client.from('gridline_habits').delete().eq('id', habitId),
+    client.from('gridline_habit_checks').delete().eq('habit_id', habitId),
   ]);
   if (hRes.error) throw hRes.error;
   if (cRes.error) throw cRes.error;
 }
 
-export async function pushMetricRow(userId: string, metric: Metric): Promise<void> {
-  if (!supabase) return;
-  const { error } = await supabase
+export async function pushMetricRow(pin: string, metric: Metric): Promise<void> {
+  const client = getSyncedClient(pin);
+  if (!client) return;
+  const { error } = await client
     .from('gridline_metrics')
-    .upsert({ ...toRemoteMetric(metric, userId), updated_at: new Date().toISOString() });
+    .upsert({ ...toRemoteMetric(metric), updated_at: new Date().toISOString() });
   if (error) throw error;
 }
 
-export async function pushMetricsBatch(userId: string, metrics: Metric[]): Promise<void> {
-  if (!supabase || metrics.length === 0) return;
+export async function pushMetricsBatch(pin: string, metrics: Metric[]): Promise<void> {
+  const client = getSyncedClient(pin);
+  if (!client || metrics.length === 0) return;
   const now = new Date().toISOString();
-  const { error } = await supabase
+  const { error } = await client
     .from('gridline_metrics')
-    .upsert(metrics.map((m) => ({ ...toRemoteMetric(m, userId), updated_at: now })));
+    .upsert(metrics.map((m) => ({ ...toRemoteMetric(m), updated_at: now })));
   if (error) throw error;
 }
 
-export async function deleteMetricRow(userId: string, metricId: string): Promise<void> {
-  if (!supabase) return;
+export async function deleteMetricRow(pin: string, metricId: string): Promise<void> {
+  const client = getSyncedClient(pin);
+  if (!client) return;
   const [mRes, lRes] = await Promise.all([
-    supabase.from('gridline_metrics').delete().eq('user_id', userId).eq('id', metricId),
-    supabase.from('gridline_metric_logs').delete().eq('user_id', userId).eq('metric_id', metricId),
+    client.from('gridline_metrics').delete().eq('id', metricId),
+    client.from('gridline_metric_logs').delete().eq('metric_id', metricId),
   ]);
   if (mRes.error) throw mRes.error;
   if (lRes.error) throw lRes.error;
 }
 
 export async function pushPreferences(
-  userId: string,
+  pin: string,
   theme: 'light' | 'dark',
   timeFormat: '12h' | '24h'
 ): Promise<void> {
-  if (!supabase) return;
-  const { error } = await supabase.from('gridline_preferences').upsert({
-    user_id: userId,
+  const client = getSyncedClient(pin);
+  if (!client) return;
+  const { error } = await client.from('gridline_preferences').upsert({
+    id: 1,
     theme,
     time_format: timeFormat,
     updated_at: new Date().toISOString(),
@@ -358,29 +389,23 @@ export async function pushPreferences(
   if (error) throw error;
 }
 
-export async function clearRemoteMonth(userId: string, dateKeys: DateKey[]): Promise<void> {
-  if (!supabase || dateKeys.length === 0) return;
+export async function clearRemoteMonth(pin: string, dateKeys: DateKey[]): Promise<void> {
+  const client = getSyncedClient(pin);
+  if (!client || dateKeys.length === 0) return;
   const [cRes, lRes] = await Promise.all([
-    supabase
-      .from('gridline_habit_checks')
-      .delete()
-      .eq('user_id', userId)
-      .in('date_key', dateKeys),
-    supabase
-      .from('gridline_metric_logs')
-      .delete()
-      .eq('user_id', userId)
-      .in('date_key', dateKeys),
+    client.from('gridline_habit_checks').delete().in('date_key', dateKeys),
+    client.from('gridline_metric_logs').delete().in('date_key', dateKeys),
   ]);
   if (cRes.error) throw cRes.error;
   if (lRes.error) throw lRes.error;
 }
 
-export async function clearAllRemoteLogs(userId: string): Promise<void> {
-  if (!supabase) return;
+export async function clearAllRemoteLogs(pin: string): Promise<void> {
+  const client = getSyncedClient(pin);
+  if (!client) return;
   const [cRes, lRes] = await Promise.all([
-    supabase.from('gridline_habit_checks').delete().eq('user_id', userId),
-    supabase.from('gridline_metric_logs').delete().eq('user_id', userId),
+    client.from('gridline_habit_checks').delete().neq('date_key', ''),
+    client.from('gridline_metric_logs').delete().neq('date_key', ''),
   ]);
   if (cRes.error) throw cRes.error;
   if (lRes.error) throw lRes.error;

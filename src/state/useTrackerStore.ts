@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { arrayMove } from '@dnd-kit/sortable';
-import type { User } from '@supabase/supabase-js';
+import type { RealtimeChannel } from '@supabase/supabase-js';
 import type { DateKey, Habit, Metric, MonthKey, TrackerStateV1 } from '../types/tracker';
 import { buildSampleData, createInitialState } from '../constants/defaults';
 import { pickNextColor } from '../constants/palette';
@@ -13,15 +13,16 @@ import {
   type HistoryStack,
 } from '../lib/history';
 import { createLocalStorageAdapter, STORAGE_KEY, validateTrackerState } from '../lib/storage';
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { clearSyncedClient, getSyncedClient, isSupabaseConfigured } from '../lib/supabase';
 import {
+  changeRemotePin,
   clearAllRemoteLogs,
   clearRemoteMonth,
   deleteHabitRow,
   deleteMetricRow,
+  deriveChannelId,
   fetchCloudState,
-  fromRemoteHabit,
-  fromRemoteMetric,
+  PIN_STORAGE_KEY,
   pushFullCloudState,
   pushHabitCheckBatch,
   pushHabitRow,
@@ -30,11 +31,6 @@ import {
   pushMetricRow,
   pushMetricsBatch,
   pushPreferences,
-  type RemoteCheckRow,
-  type RemoteHabitRow,
-  type RemoteMetricLogRow,
-  type RemoteMetricRow,
-  type RemotePreferencesRow,
   type SyncStatus,
 } from '../lib/sync';
 
@@ -43,6 +39,15 @@ const adapter = createLocalStorageAdapter(STORAGE_KEY);
 function loadInitialState(): TrackerStateV1 {
   if (typeof window === 'undefined') return createInitialState();
   return adapter.load() ?? createInitialState();
+}
+
+function loadSavedPin(): string | null {
+  if (typeof window === 'undefined' || !isSupabaseConfigured) return null;
+  try {
+    return window.localStorage.getItem(PIN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
 }
 
 function makeId(prefix: string): string {
@@ -78,18 +83,20 @@ export function useTrackerStore() {
   const stateRef = useRef(state);
   stateRef.current = state;
 
-  // Cloud sync state
-  const [user, setUser] = useState<User | null>(null);
-  const userRef = useRef<User | null>(null);
-  userRef.current = user;
+  const [pin, setPin] = useState<string | null>(loadSavedPin);
+  const pinRef = useRef<string | null>(pin);
+  pinRef.current = pin;
+
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(
-    isSupabaseConfigured ? 'local' : 'local'
+    isSupabaseConfigured ? (pin ? 'connecting' : 'local') : 'local'
   );
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
   const inflightWritesRef = useRef(0);
+  const channelRef = useRef<RealtimeChannel | null>(null);
+  const deviceIdRef = useRef<string>(makeId('dev'));
 
-  // Persist synchronously after state changes (local-first, zero race on reload).
+  // Persist synchronously after state changes (local-first, zero flicker on reload).
   useEffect(() => {
     adapter.save(state);
     document.documentElement.setAttribute('data-theme', state.theme);
@@ -113,10 +120,10 @@ export function useTrackerStore() {
   // Network online/offline awareness
   useEffect(() => {
     const onOffline = () => {
-      if (userRef.current) setSyncStatus('offline');
+      if (pinRef.current) setSyncStatus('offline');
     };
     const onOnline = () => {
-      if (userRef.current) setSyncStatus('synced');
+      if (pinRef.current) setSyncStatus('synced');
     };
     window.addEventListener('offline', onOffline);
     window.addEventListener('online', onOnline);
@@ -126,40 +133,21 @@ export function useTrackerStore() {
     };
   }, []);
 
-  /** Run a fire-and-forget cloud mutation with clean status indicators. */
-  const runCloudWrite = useCallback(async (task: (userId: string) => Promise<void>) => {
-    const uid = userRef.current?.id;
-    if (!uid || !supabase) return;
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setSyncStatus('offline');
-      return;
-    }
-    inflightWritesRef.current += 1;
-    setSyncStatus('syncing');
-    setSyncError(null);
-    try {
-      await task(uid);
-      setLastSyncedAt(new Date().toISOString());
-    } catch (err) {
-      setSyncError(err instanceof Error ? err.message : 'Cloud write failed.');
-      setSyncStatus('error');
-      inflightWritesRef.current = Math.max(0, inflightWritesRef.current - 1);
-      return;
-    }
-    inflightWritesRef.current = Math.max(0, inflightWritesRef.current - 1);
-    if (inflightWritesRef.current === 0) {
-      setSyncStatus('synced');
-    }
+  const broadcastChange = useCallback(() => {
+    void channelRef.current?.send({
+      type: 'broadcast',
+      event: 'state-updated',
+      payload: { sender: deviceIdRef.current, at: Date.now() },
+    });
   }, []);
 
-  const pullCloud = useCallback(async (userId: string, pushIfEmpty: boolean) => {
-    if (!supabase) return;
+  const pullCloud = useCallback(async (activePin: string, pushIfEmpty: boolean) => {
     setSyncStatus('connecting');
     setSyncError(null);
-    const cloud = await fetchCloudState(userId);
+    const cloud = await fetchCloudState(activePin);
     if (!cloud.hasCloudData) {
       if (pushIfEmpty) {
-        await pushFullCloudState(userId, stateRef.current);
+        await pushFullCloudState(activePin, stateRef.current);
       }
       setLastSyncedAt(new Date().toISOString());
       setSyncStatus('synced');
@@ -179,237 +167,125 @@ export function useTrackerStore() {
     setSyncStatus('synced');
   }, []);
 
-  // Auth session bootstrap + listener
-  useEffect(() => {
-    if (!supabase) return;
-    let active = true;
-    supabase.auth.getSession().then(({ data }) => {
-      if (!active) return;
-      setUser(data.session?.user ?? null);
-    });
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (!active) return;
-      setUser(session?.user ?? null);
-      if (!session?.user) {
-        setSyncStatus('local');
-        setSyncError(null);
+  const runCloudWrite = useCallback(
+    async (task: (activePin: string) => Promise<void>) => {
+      const activePin = pinRef.current;
+      if (!activePin || !isSupabaseConfigured) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setSyncStatus('offline');
+        return;
       }
-    });
-    return () => {
-      active = false;
-      subscription.unsubscribe();
-    };
-  }, []);
+      inflightWritesRef.current += 1;
+      setSyncStatus('syncing');
+      setSyncError(null);
+      try {
+        await task(activePin);
+        broadcastChange();
+        setLastSyncedAt(new Date().toISOString());
+      } catch (err) {
+        setSyncError(err instanceof Error ? err.message : 'Cloud write failed.');
+        setSyncStatus('error');
+        inflightWritesRef.current = Math.max(0, inflightWritesRef.current - 1);
+        return;
+      }
+      inflightWritesRef.current = Math.max(0, inflightWritesRef.current - 1);
+      if (inflightWritesRef.current === 0) {
+        setSyncStatus('synced');
+      }
+    },
+    [broadcastChange]
+  );
 
-  // Pull initial cloud state + subscribe to live Realtime updates when signed in
+  // Pull cloud data + subscribe to instant Realtime Broadcast whenever unlocked
   useEffect(() => {
-    if (!supabase || !user) return;
-    const client = supabase;
-    const userId = user.id;
+    if (!isSupabaseConfigured || !pin) return;
+    const client = getSyncedClient(pin);
+    if (!client) return;
 
-    pullCloud(userId, true).catch((err) => {
-      setSyncError(err instanceof Error ? err.message : 'Could not load cloud data.');
+    let cancelled = false;
+
+    pullCloud(pin, true).catch((err) => {
+      if (cancelled) return;
+      setSyncError(err instanceof Error ? err.message : 'Could not load synced data.');
       setSyncStatus('error');
     });
 
-    const channel = client
-      .channel(`gridline-sync-${userId}`)
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'gridline_preferences', filter: `user_id=eq.${userId}` },
-        (payload) => {
-          if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
-            const row = payload.new as RemotePreferencesRow;
-            setState((prev) =>
-              prev.theme === row.theme && prev.timeFormat === row.time_format
-                ? prev
-                : { ...prev, theme: row.theme, timeFormat: row.time_format }
-            );
-            setLastSyncedAt(new Date().toISOString());
+    deriveChannelId(pin).then((channelName) => {
+      if (cancelled) return;
+      const channel = client
+        .channel(channelName, { config: { broadcast: { self: false } } })
+        .on('broadcast', { event: 'state-updated' }, (msg) => {
+          const sender = (msg?.payload as { sender?: string } | undefined)?.sender;
+          if (sender === deviceIdRef.current) return;
+          void pullCloud(pin, false).catch(() => {});
+        })
+        .subscribe((status) => {
+          if (status === 'SUBSCRIBED') {
+            setSyncStatus((cur) => (cur === 'syncing' ? cur : 'synced'));
           }
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'gridline_habits', filter: `user_id=eq.${userId}` },
-        (payload) => {
-          if (payload.eventType === 'DELETE') {
-            const oldRow = payload.old as { id?: string };
-            if (!oldRow.id) return;
-            setState((prev) => ({
-              ...prev,
-              habits: prev.habits.filter((h) => h.id !== oldRow.id),
-            }));
-          } else {
-            const nextHabit = fromRemoteHabit(payload.new as RemoteHabitRow);
-            setState((prev) => {
-              const exists = prev.habits.some((h) => h.id === nextHabit.id);
-              const habits = exists
-                ? prev.habits.map((h) => (h.id === nextHabit.id ? nextHabit : h))
-                : [...prev.habits, nextHabit];
-              return { ...prev, habits: habits.sort((a, b) => a.order - b.order) };
-            });
-          }
-          setLastSyncedAt(new Date().toISOString());
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'gridline_metrics', filter: `user_id=eq.${userId}` },
-        (payload) => {
-          if (payload.eventType === 'DELETE') {
-            const oldRow = payload.old as { id?: string };
-            if (!oldRow.id) return;
-            setState((prev) => ({
-              ...prev,
-              metrics: prev.metrics.filter((m) => m.id !== oldRow.id),
-            }));
-          } else {
-            const nextMetric = fromRemoteMetric(payload.new as RemoteMetricRow);
-            setState((prev) => {
-              const exists = prev.metrics.some((m) => m.id === nextMetric.id);
-              const metrics = exists
-                ? prev.metrics.map((m) => (m.id === nextMetric.id ? nextMetric : m))
-                : [...prev.metrics, nextMetric];
-              return { ...prev, metrics: metrics.sort((a, b) => a.order - b.order) };
-            });
-          }
-          setLastSyncedAt(new Date().toISOString());
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'gridline_habit_checks', filter: `user_id=eq.${userId}` },
-        (payload) => {
-          if (payload.eventType === 'DELETE') {
-            const oldRow = payload.old as Partial<RemoteCheckRow>;
-            if (!oldRow.date_key || !oldRow.habit_id) return;
-            const dk = oldRow.date_key as DateKey;
-            const hid = oldRow.habit_id;
-            setState((prev) => {
-              const day = prev.habitChecks[dk];
-              if (!day?.[hid]) return prev;
-              const copy = { ...day };
-              delete copy[hid];
-              const nextChecks = { ...prev.habitChecks };
-              if (Object.keys(copy).length === 0) delete nextChecks[dk];
-              else nextChecks[dk] = copy;
-              return { ...prev, habitChecks: nextChecks };
-            });
-          } else {
-            const row = payload.new as RemoteCheckRow;
-            const dk = row.date_key as DateKey;
-            setState((prev) => {
-              if (!row.checked) {
-                const day = prev.habitChecks[dk];
-                if (!day?.[row.habit_id]) return prev;
-                const copy = { ...day };
-                delete copy[row.habit_id];
-                const nextChecks = { ...prev.habitChecks };
-                if (Object.keys(copy).length === 0) delete nextChecks[dk];
-                else nextChecks[dk] = copy;
-                return { ...prev, habitChecks: nextChecks };
-              }
-              if (prev.habitChecks[dk]?.[row.habit_id]) return prev;
-              return {
-                ...prev,
-                habitChecks: {
-                  ...prev.habitChecks,
-                  [dk]: { ...(prev.habitChecks[dk] ?? {}), [row.habit_id]: true },
-                },
-              };
-            });
-          }
-          setLastSyncedAt(new Date().toISOString());
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'gridline_metric_logs', filter: `user_id=eq.${userId}` },
-        (payload) => {
-          if (payload.eventType === 'DELETE') {
-            const oldRow = payload.old as Partial<RemoteMetricLogRow>;
-            if (!oldRow.date_key || !oldRow.metric_id) return;
-            const dk = oldRow.date_key as DateKey;
-            const mid = oldRow.metric_id;
-            setState((prev) => {
-              const day = prev.metricLogs[dk];
-              if (day?.[mid] === undefined) return prev;
-              const copy = { ...day };
-              delete copy[mid];
-              const nextLogs = { ...prev.metricLogs };
-              if (Object.keys(copy).length === 0) delete nextLogs[dk];
-              else nextLogs[dk] = copy;
-              return { ...prev, metricLogs: nextLogs };
-            });
-          } else {
-            const row = payload.new as RemoteMetricLogRow;
-            const dk = row.date_key as DateKey;
-            const val = Number(row.value);
-            setState((prev) => {
-              if (prev.metricLogs[dk]?.[row.metric_id] === val) return prev;
-              return {
-                ...prev,
-                metricLogs: {
-                  ...prev.metricLogs,
-                  [dk]: { ...(prev.metricLogs[dk] ?? {}), [row.metric_id]: val },
-                },
-              };
-            });
-          }
-          setLastSyncedAt(new Date().toISOString());
-        }
-      )
-      .subscribe((status) => {
-        if (status === 'SUBSCRIBED') {
-          setSyncStatus((cur) => (cur === 'syncing' ? cur : 'synced'));
-        }
-      });
+        });
+      channelRef.current = channel;
+    });
 
     return () => {
-      client.removeChannel(channel);
+      cancelled = true;
+      if (channelRef.current) {
+        client.removeChannel(channelRef.current);
+        channelRef.current = null;
+      }
     };
-  }, [user, pullCloud]);
+  }, [pin, pullCloud]);
 
-  // Auth actions
-  const signIn = useCallback(async (email: string, password: string) => {
-    if (!supabase) return { error: 'Supabase is not configured.' };
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    return { error: error ? error.message : null };
-  }, []);
-
-  const signUp = useCallback(async (email: string, password: string) => {
-    if (!supabase) return { error: 'Supabase is not configured.' };
-    const { data, error } = await supabase.auth.signUp({ email, password });
-    if (error) return { error: error.message };
-    if (!data.session) {
-      return { error: null, message: 'Check your email to confirm your account, then sign in.' };
+  const unlockWithPin = useCallback((enteredPin: string) => {
+    try {
+      window.localStorage.setItem(PIN_STORAGE_KEY, enteredPin);
+    } catch {
+      // Ignore storage error
     }
-    return { error: null, message: 'Account created and linked!' };
+    setPin(enteredPin);
+    setSyncError(null);
+    setSyncStatus('connecting');
   }, []);
 
-  const signOut = useCallback(async () => {
-    if (!supabase) return;
-    await supabase.auth.signOut();
-    setUser(null);
+  const lockDevice = useCallback(() => {
+    try {
+      window.localStorage.removeItem(PIN_STORAGE_KEY);
+    } catch {
+      // Ignore storage error
+    }
+    clearSyncedClient();
+    channelRef.current = null;
+    setPin(null);
     setSyncStatus('local');
   }, []);
 
+  const handleChangePin = useCallback(async (oldPin: string, newPin: string) => {
+    try {
+      const ok = await changeRemotePin(oldPin, newPin);
+      if (!ok) return { ok: false, error: 'Current PIN is incorrect.' };
+      try {
+        window.localStorage.setItem(PIN_STORAGE_KEY, newPin);
+      } catch {
+        // Ignore
+      }
+      clearSyncedClient();
+      setPin(newPin);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Failed to change PIN.' };
+    }
+  }, []);
+
   const forcePullCloud = useCallback(async () => {
-    const uid = userRef.current?.id;
-    if (!uid) return;
-    await pullCloud(uid, false);
+    const activePin = pinRef.current;
+    if (!activePin) return;
+    await pullCloud(activePin, false);
   }, [pullCloud]);
 
   const forcePushCloud = useCallback(async () => {
-    const uid = userRef.current?.id;
-    if (!uid) return;
-    await runCloudWrite((id) => pushFullCloudState(id, stateRef.current));
+    await runCloudWrite((activePin) => pushFullCloudState(activePin, stateRef.current));
   }, [runCloudWrite]);
 
-  /** Commit a data mutation while recording an undo snapshot. */
   const commit = useCallback((updater: (prev: TrackerStateV1) => TrackerStateV1) => {
     setState((prev) => {
       const next = updater(prev);
@@ -428,7 +304,7 @@ export function useTrackerStore() {
       const result = undoHistory(h, stateRef.current);
       if (!result) return h;
       setState(result.value);
-      void runCloudWrite((uid) => pushFullCloudState(uid, result.value));
+      void runCloudWrite((activePin) => pushFullCloudState(activePin, result.value));
       return result.stack;
     });
   }, [runCloudWrite]);
@@ -438,7 +314,7 @@ export function useTrackerStore() {
       const result = redoHistory(h, stateRef.current);
       if (!result) return h;
       setState(result.value);
-      void runCloudWrite((uid) => pushFullCloudState(uid, result.value));
+      void runCloudWrite((activePin) => pushFullCloudState(activePin, result.value));
       return result.stack;
     });
   }, [runCloudWrite]);
@@ -446,13 +322,13 @@ export function useTrackerStore() {
   const toggleTheme = useCallback(() => {
     const nextTheme = stateRef.current.theme === 'light' ? 'dark' : 'light';
     commitPref((prev) => ({ ...prev, theme: nextTheme }));
-    void runCloudWrite((uid) => pushPreferences(uid, nextTheme, stateRef.current.timeFormat));
+    void runCloudWrite((activePin) => pushPreferences(activePin, nextTheme, stateRef.current.timeFormat));
   }, [commitPref, runCloudWrite]);
 
   const toggleTimeFormat = useCallback(() => {
     const nextFmt = stateRef.current.timeFormat === '12h' ? '24h' : '12h';
     commitPref((prev) => ({ ...prev, timeFormat: nextFmt }));
-    void runCloudWrite((uid) => pushPreferences(uid, stateRef.current.theme, nextFmt));
+    void runCloudWrite((activePin) => pushPreferences(activePin, stateRef.current.theme, nextFmt));
   }, [commitPref, runCloudWrite]);
 
   const applyHabitCheckBatch = useCallback(
@@ -484,7 +360,7 @@ export function useTrackerStore() {
         if (!changed) return prev;
         return { ...prev, habitChecks: nextChecks };
       });
-      void runCloudWrite((uid) => pushHabitCheckBatch(uid, entries));
+      void runCloudWrite((activePin) => pushHabitCheckBatch(activePin, entries));
     },
     [commit, runCloudWrite]
   );
@@ -521,7 +397,7 @@ export function useTrackerStore() {
         }
         return { ...prev, metricLogs: nextLogs };
       });
-      void runCloudWrite((uid) => pushMetricLog(uid, metricId, dateKey, value));
+      void runCloudWrite((activePin) => pushMetricLog(activePin, metricId, dateKey, value));
     },
     [commit, runCloudWrite]
   );
@@ -545,7 +421,7 @@ export function useTrackerStore() {
         ...prev,
         habits: [...prev.habits, { ...newHabit, order: prev.habits.length }],
       }));
-      void runCloudWrite((uid) => pushHabitRow(uid, newHabit));
+      void runCloudWrite((activePin) => pushHabitRow(activePin, newHabit));
       return newHabit;
     },
     [commit, runCloudWrite]
@@ -560,7 +436,7 @@ export function useTrackerStore() {
         ...prev,
         habits: prev.habits.map((h) => (h.id === id ? updated : h)),
       }));
-      void runCloudWrite((uid) => pushHabitRow(uid, updated));
+      void runCloudWrite((activePin) => pushHabitRow(activePin, updated));
     },
     [commit, runCloudWrite]
   );
@@ -574,7 +450,7 @@ export function useTrackerStore() {
         ...prev,
         habits: prev.habits.map((h) => (h.id === id ? updated : h)),
       }));
-      void runCloudWrite((uid) => pushHabitRow(uid, updated));
+      void runCloudWrite((activePin) => pushHabitRow(activePin, updated));
     },
     [commit, runCloudWrite]
   );
@@ -588,7 +464,7 @@ export function useTrackerStore() {
         ...prev,
         habits: prev.habits.map((h) => (h.id === id ? updated : h)),
       }));
-      void runCloudWrite((uid) => pushHabitRow(uid, updated));
+      void runCloudWrite((activePin) => pushHabitRow(activePin, updated));
     },
     [commit, runCloudWrite]
   );
@@ -612,7 +488,7 @@ export function useTrackerStore() {
           .map((h, i) => ({ ...h, order: i }));
         return { ...prev, habits: remaining, habitChecks: nextChecks };
       });
-      void runCloudWrite((uid) => deleteHabitRow(uid, id));
+      void runCloudWrite((activePin) => deleteHabitRow(activePin, id));
     },
     [commit, runCloudWrite]
   );
@@ -633,7 +509,7 @@ export function useTrackerStore() {
         return { ...prev, habits: movedList };
       });
       if (movedList.length > 0) {
-        void runCloudWrite((uid) => pushHabitsBatch(uid, movedList));
+        void runCloudWrite((activePin) => pushHabitsBatch(activePin, movedList));
       }
     },
     [commit, runCloudWrite]
@@ -662,7 +538,7 @@ export function useTrackerStore() {
         ...prev,
         metrics: [...prev.metrics, { ...newMetric, order: prev.metrics.length }],
       }));
-      void runCloudWrite((uid) => pushMetricRow(uid, newMetric));
+      void runCloudWrite((activePin) => pushMetricRow(activePin, newMetric));
       return newMetric;
     },
     [commit, runCloudWrite]
@@ -677,7 +553,7 @@ export function useTrackerStore() {
         ...prev,
         metrics: prev.metrics.map((m) => (m.id === id ? updated : m)),
       }));
-      void runCloudWrite((uid) => pushMetricRow(uid, updated));
+      void runCloudWrite((activePin) => pushMetricRow(activePin, updated));
     },
     [commit, runCloudWrite]
   );
@@ -691,7 +567,7 @@ export function useTrackerStore() {
         ...prev,
         metrics: prev.metrics.map((m) => (m.id === id ? updated : m)),
       }));
-      void runCloudWrite((uid) => pushMetricRow(uid, updated));
+      void runCloudWrite((activePin) => pushMetricRow(activePin, updated));
     },
     [commit, runCloudWrite]
   );
@@ -705,7 +581,7 @@ export function useTrackerStore() {
         ...prev,
         metrics: prev.metrics.map((m) => (m.id === id ? updated : m)),
       }));
-      void runCloudWrite((uid) => pushMetricRow(uid, updated));
+      void runCloudWrite((activePin) => pushMetricRow(activePin, updated));
     },
     [commit, runCloudWrite]
   );
@@ -729,7 +605,7 @@ export function useTrackerStore() {
           .map((m, i) => ({ ...m, order: i }));
         return { ...prev, metrics: remaining, metricLogs: nextLogs };
       });
-      void runCloudWrite((uid) => deleteMetricRow(uid, id));
+      void runCloudWrite((activePin) => deleteMetricRow(activePin, id));
     },
     [commit, runCloudWrite]
   );
@@ -750,7 +626,7 @@ export function useTrackerStore() {
         return { ...prev, metrics: movedList };
       });
       if (movedList.length > 0) {
-        void runCloudWrite((uid) => pushMetricsBatch(uid, movedList));
+        void runCloudWrite((activePin) => pushMetricsBatch(activePin, movedList));
       }
     },
     [commit, runCloudWrite]
@@ -760,7 +636,7 @@ export function useTrackerStore() {
     (monthKey: MonthKey) => {
       const next = buildSampleData(stateRef.current, monthKey);
       commit(() => next);
-      void runCloudWrite((uid) => pushFullCloudState(uid, next));
+      void runCloudWrite((activePin) => pushFullCloudState(activePin, next));
     },
     [commit, runCloudWrite]
   );
@@ -772,7 +648,7 @@ export function useTrackerStore() {
       metricLogs: {},
       hasSampleData: false,
     }));
-    void runCloudWrite((uid) => clearAllRemoteLogs(uid));
+    void runCloudWrite((activePin) => clearAllRemoteLogs(activePin));
   }, [commit, runCloudWrite]);
 
   const clearMonthData = useCallback(
@@ -791,7 +667,7 @@ export function useTrackerStore() {
         }
         return { ...prev, habitChecks: nextChecks, metricLogs: nextLogs };
       });
-      void runCloudWrite((uid) => clearRemoteMonth(uid, dateKeys));
+      void runCloudWrite((activePin) => clearRemoteMonth(activePin, dateKeys));
     },
     [commit, runCloudWrite]
   );
@@ -799,7 +675,7 @@ export function useTrackerStore() {
   const importState = useCallback(
     (imported: TrackerStateV1) => {
       commit(() => imported);
-      void runCloudWrite((uid) => pushFullCloudState(uid, imported));
+      void runCloudWrite((activePin) => pushFullCloudState(activePin, imported));
     },
     [commit, runCloudWrite]
   );
@@ -807,7 +683,7 @@ export function useTrackerStore() {
   const resetToFresh = useCallback(() => {
     const fresh = createInitialState(toMonthKey(getTodayDateKey()));
     commit(() => fresh);
-    void runCloudWrite((uid) => pushFullCloudState(uid, fresh));
+    void runCloudWrite((activePin) => pushFullCloudState(activePin, fresh));
   }, [commit, runCloudWrite]);
 
   const markExported = useCallback(() => {
@@ -819,13 +695,13 @@ export function useTrackerStore() {
     canUndo: history.past.length > 0,
     canRedo: history.future.length > 0,
     isSupabaseConfigured,
-    userEmail: user?.email ?? null,
+    isUnlocked: !isSupabaseConfigured || Boolean(pin),
     syncStatus,
     lastSyncedAt,
     syncError,
-    signIn,
-    signUp,
-    signOut,
+    unlockWithPin,
+    lockDevice,
+    changePin: handleChangePin,
     forcePullCloud,
     forcePushCloud,
     undo,

@@ -4,8 +4,9 @@ import {
   Cloud,
   CloudDownload,
   CloudUpload,
+  KeyRound,
   Loader2,
-  LogOut,
+  Lock,
   Smartphone,
   X,
 } from 'lucide-react';
@@ -15,42 +16,41 @@ interface SyncModalProps {
   open: boolean;
   configured: boolean;
   status: SyncStatus;
-  userEmail: string | null;
   lastSyncedAt: string | null;
   syncError: string | null;
   onClose: () => void;
-  onSignIn: (email: string, password: string) => Promise<{ error: string | null }>;
-  onSignUp: (email: string, password: string) => Promise<{ error: string | null; message?: string }>;
-  onSignOut: () => Promise<void>;
   onForcePull: () => Promise<void>;
   onForcePush: () => Promise<void>;
+  onChangePin: (oldPin: string, newPin: string) => Promise<{ ok: boolean; error?: string }>;
+  onLockDevice: () => void;
 }
 
 export function SyncModal({
   open,
   configured,
   status,
-  userEmail,
   lastSyncedAt,
   syncError,
   onClose,
-  onSignIn,
-  onSignUp,
-  onSignOut,
   onForcePull,
   onForcePush,
+  onChangePin,
+  onLockDevice,
 }: SyncModalProps) {
-  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [showChangePin, setShowChangePin] = useState(false);
+  const [oldPin, setOldPin] = useState('');
+  const [newPin, setNewPin] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
-    setError(null);
     setNotice(null);
+    setError(null);
+    setShowChangePin(false);
+    setOldPin('');
+    setNewPin('');
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -60,25 +60,25 @@ export function SyncModal({
 
   if (!open) return null;
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handlePinChange = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setNotice(null);
-    if (!email.trim() || password.length < 6) {
-      setError('Enter a valid email and a password of at least 6 characters.');
+    if (newPin.trim().length < 4 || newPin.trim().length > 12) {
+      setError('New PIN must be 4–12 digits/characters.');
       return;
     }
     setBusy(true);
     try {
-      if (mode === 'signin') {
-        const res = await onSignIn(email.trim(), password);
-        if (res.error) setError(res.error);
-        else setNotice('Connected. Syncing your habits live across devices.');
-      } else {
-        const res = await onSignUp(email.trim(), password);
-        if (res.error) setError(res.error);
-        else if (res.message) setNotice(res.message);
+      const res = await onChangePin(oldPin.trim(), newPin.trim());
+      if (!res.ok) {
+        setError(res.error ?? 'Old PIN did not match.');
+        return;
       }
+      setNotice('PIN updated. Re-enter it on your phone next time it syncs.');
+      setShowChangePin(false);
+      setOldPin('');
+      setNewPin('');
     } finally {
       setBusy(false);
     }
@@ -99,7 +99,7 @@ export function SyncModal({
         style={{ boxShadow: 'var(--shadow-popover)' }}
       >
         <div className="mb-4 flex items-center justify-between">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent)]">
               <Smartphone className="h-4 w-4" />
             </div>
@@ -108,7 +108,7 @@ export function SyncModal({
                 Phone & PC Live Sync
               </h2>
               <p className="text-[11px] text-[var(--text-muted)]">
-                Tick on phone, see it instantly on your PC
+                Private PIN lock · Instant two-way sync
               </p>
             </div>
           </div>
@@ -126,27 +126,24 @@ export function SyncModal({
           <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-4 text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
             <div className="mb-1 flex items-center gap-2 font-semibold text-[var(--text-primary)]">
               <Cloud className="h-4 w-4 text-[var(--text-muted)]" />
-              Cloud sync is not connected yet
+              Running in local-only mode
             </div>
             <p>
-              Currently saving only inside this browser. Add your Supabase URL and publishable key in <code className="font-mono-num rounded bg-[var(--bg-sheet)] px-1 py-0.5 text-[11px]">.env.local</code> and run <code className="font-mono-num rounded bg-[var(--bg-sheet)] px-1 py-0.5 text-[11px]">supabase/schema.sql</code> to turn on live Phone ↔ PC sync.
+              Add <code className="font-mono-num rounded bg-[var(--bg-sheet)] px-1 py-0.5 text-[11px]">VITE_SUPABASE_URL</code> and <code className="font-mono-num rounded bg-[var(--bg-sheet)] px-1 py-0.5 text-[11px]">VITE_SUPABASE_PUBLISHABLE_KEY</code> to enable live Phone ↔ PC sync.
             </p>
           </div>
-        ) : userEmail ? (
-          <div className="flex flex-col gap-4">
+        ) : (
+          <div className="flex flex-col gap-3.5">
             <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/8 p-3.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="flex items-center gap-2 text-[13px] font-semibold text-[var(--text-primary)]">
                   <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-                  Linked account
+                  Synced via Supabase
                 </span>
                 <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10.5px] font-semibold capitalize text-emerald-700 dark:text-emerald-300">
                   {status}
                 </span>
               </div>
-              <p className="mt-1 truncate font-mono-num text-[12px] text-[var(--text-secondary)]">
-                {userEmail}
-              </p>
               {lastSyncedAt && (
                 <p className="mt-1 text-[11px] text-[var(--text-muted)]">
                   Last synced {new Date(lastSyncedAt).toLocaleTimeString()}
@@ -154,15 +151,20 @@ export function SyncModal({
               )}
             </div>
 
-            {syncError && (
+            <p className="text-[12px] leading-relaxed text-[var(--text-muted)]">
+              Open Gridline on your phone and enter the same PIN. Every tick, number, and edit syncs immediately between both devices.
+            </p>
+
+            {(error || syncError) && (
               <p className="rounded-lg bg-[var(--danger-soft)] px-3 py-2 text-[12px] text-[var(--danger)]">
-                {syncError}
+                {error ?? syncError}
               </p>
             )}
-
-            <p className="text-[12px] leading-relaxed text-[var(--text-muted)]">
-              Open Gridline on your phone, tap <strong>Link phone</strong>, and sign in with the same email & password. Every checkbox and number syncs in real time.
-            </p>
+            {notice && (
+              <p className="rounded-lg bg-[var(--accent-soft)] px-3 py-2 text-[12px] text-[var(--accent)]">
+                {notice}
+              </p>
+            )}
 
             <div className="grid grid-cols-2 gap-2">
               <button
@@ -173,7 +175,7 @@ export function SyncModal({
                   setError(null);
                   try {
                     await onForcePull();
-                    setNotice('Pulled latest data from cloud.');
+                    setNotice('Pulled latest changes.');
                   } catch (err) {
                     setError(err instanceof Error ? err.message : 'Pull failed.');
                   } finally {
@@ -194,7 +196,7 @@ export function SyncModal({
                   setError(null);
                   try {
                     await onForcePush();
-                    setNotice('Pushed this device data to cloud.');
+                    setNotice('Uploaded local snapshot.');
                   } catch (err) {
                     setError(err instanceof Error ? err.message : 'Push failed.');
                   } finally {
@@ -208,117 +210,71 @@ export function SyncModal({
               </button>
             </div>
 
-            {error && (
-              <p className="rounded-lg bg-[var(--danger-soft)] px-3 py-2 text-[12px] text-[var(--danger)]">
-                {error}
-              </p>
+            {showChangePin ? (
+              <form
+                onSubmit={handlePinChange}
+                className="flex flex-col gap-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/55 p-3"
+              >
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  required
+                  value={oldPin}
+                  onChange={(e) => setOldPin(e.target.value)}
+                  placeholder="Current PIN"
+                  className="font-mono-num h-9 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-sheet)] px-3 text-[13px] outline-none focus:border-[var(--accent)]"
+                />
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  required
+                  value={newPin}
+                  onChange={(e) => setNewPin(e.target.value)}
+                  placeholder="New PIN (4–6 digits)"
+                  className="font-mono-num h-9 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-sheet)] px-3 text-[13px] outline-none focus:border-[var(--accent)]"
+                />
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowChangePin(false)}
+                    className="h-8 rounded-lg px-2.5 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="flex h-8 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 text-[12px] font-semibold text-white"
+                  >
+                    {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    Save PIN
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="grid grid-cols-2 gap-2 border-t border-[var(--border-hairline)] pt-3">
+                <button
+                  type="button"
+                  onClick={() => setShowChangePin(true)}
+                  className="flex h-9 items-center justify-center gap-1.5 rounded-lg border border-[var(--border-hairline)] text-[12px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                >
+                  <KeyRound className="h-3.5 w-3.5" />
+                  Change PIN
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onLockDevice();
+                    onClose();
+                  }}
+                  className="flex h-9 items-center justify-center gap-1.5 rounded-lg border border-[var(--border-hairline)] text-[12px] font-medium text-[var(--danger)] hover:bg-[var(--danger-soft)]"
+                >
+                  <Lock className="h-3.5 w-3.5" />
+                  Lock device
+                </button>
+              </div>
             )}
-            {notice && (
-              <p className="rounded-lg bg-[var(--accent-soft)] px-3 py-2 text-[12px] text-[var(--accent)]">
-                {notice}
-              </p>
-            )}
-
-            <button
-              type="button"
-              onClick={async () => {
-                setBusy(true);
-                await onSignOut();
-                setBusy(false);
-              }}
-              disabled={busy}
-              className="flex h-9 items-center justify-center gap-2 rounded-lg border border-[var(--border-hairline)] text-[12px] font-medium text-[var(--danger)] hover:bg-[var(--danger-soft)]"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              Sign out (keeps local copy)
-            </button>
           </div>
-        ) : (
-          <form onSubmit={handleSubmit} className="flex flex-col gap-3.5">
-            <div className="grid grid-cols-2 gap-1 rounded-lg bg-[var(--bg-subtle)] p-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('signin');
-                  setError(null);
-                  setNotice(null);
-                }}
-                className={`h-8 rounded-md text-[12px] font-semibold transition-all ${
-                  mode === 'signin'
-                    ? 'bg-[var(--bg-sheet)] text-[var(--text-primary)] shadow-xs'
-                    : 'text-[var(--text-muted)]'
-                }`}
-              >
-                Sign in
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode('signup');
-                  setError(null);
-                  setNotice(null);
-                }}
-                className={`h-8 rounded-md text-[12px] font-semibold transition-all ${
-                  mode === 'signup'
-                    ? 'bg-[var(--bg-sheet)] text-[var(--text-primary)] shadow-xs'
-                    : 'text-[var(--text-muted)]'
-                }`}
-              >
-                Create account
-              </button>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-[12px] font-medium text-[var(--text-secondary)]">
-                Email
-              </label>
-              <input
-                type="email"
-                required
-                autoComplete="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="you@example.com"
-                className="h-10 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-sheet)] px-3 text-[13.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-[12px] font-medium text-[var(--text-secondary)]">
-                Password
-              </label>
-              <input
-                type="password"
-                required
-                minLength={6}
-                autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Min 6 characters"
-                className="h-10 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--bg-sheet)] px-3 text-[13.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
-              />
-            </div>
-
-            {(error || syncError) && (
-              <p className="rounded-lg bg-[var(--danger-soft)] px-3 py-2 text-[12px] text-[var(--danger)]">
-                {error ?? syncError}
-              </p>
-            )}
-            {notice && (
-              <p className="rounded-lg bg-[var(--accent-soft)] px-3 py-2 text-[12px] text-[var(--accent)]">
-                {notice}
-              </p>
-            )}
-
-            <button
-              type="submit"
-              disabled={busy}
-              className="mt-1 flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-[var(--accent)] text-[13px] font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-60"
-            >
-              {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-              {mode === 'signin' ? 'Link this device' : 'Create sync account'}
-            </button>
-          </form>
         )}
       </div>
     </div>

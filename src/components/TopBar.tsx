@@ -40,7 +40,6 @@ interface TopBarProps {
   canRedo: boolean;
   archivedCount: number;
   syncStatus: SyncStatus;
-  userEmail: string | null;
   onOpenSync: () => void;
   onChangeMonth: (next: MonthKey) => void;
   onJumpToday: () => void;
@@ -72,7 +71,6 @@ export function TopBar({
   canRedo,
   archivedCount,
   syncStatus,
-  userEmail,
   onOpenSync,
   onChangeMonth,
   onJumpToday,
@@ -244,7 +242,7 @@ export function TopBar({
 
         {/* Right: View toggle + Quick add + Utilities */}
         <div className="flex items-center gap-2">
-          <SyncBadge status={syncStatus} userEmail={userEmail} onClick={onOpenSync} />
+          <SyncBadge status={syncStatus} onClick={onOpenSync} />
 
           {/* Month / Week segmented toggle */}
           <div className="flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-0.5">

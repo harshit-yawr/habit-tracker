@@ -34,6 +34,7 @@ import { MetricModal } from './components/MetricModal';
 import { ArchiveDrawer } from './components/ArchiveDrawer';
 import { ShortcutsModal } from './components/ShortcutsModal';
 import { SyncModal } from './components/SyncModal';
+import { LockScreen } from './components/LockScreen';
 import { MobileShell } from './components/MobileShell';
 import { Toast } from './components/Toast';
 
@@ -343,6 +344,10 @@ export function App() {
     [state.metrics, store, showToast]
   );
 
+  if (!store.isUnlocked) {
+    return <LockScreen onUnlocked={store.unlockWithPin} />;
+  }
+
   return (
     <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] transition-colors duration-150">
       <input
@@ -370,7 +375,6 @@ export function App() {
           monthCompletion={monthCompletion}
           metricCards={metricCards}
           syncStatus={store.syncStatus}
-          userEmail={store.userEmail}
           hasSampleData={Boolean(state.hasSampleData)}
           canUndo={store.canUndo}
           canRedo={store.canRedo}
@@ -429,7 +433,6 @@ export function App() {
             canRedo={store.canRedo}
             archivedCount={archivedHabits.length + archivedMetrics.length}
             syncStatus={store.syncStatus}
-            userEmail={store.userEmail}
             onOpenSync={() => setSyncOpen(true)}
             onChangeMonth={handleChangeMonth}
             onJumpToday={handleJumpToday}
@@ -675,15 +678,13 @@ export function App() {
         open={syncOpen}
         configured={store.isSupabaseConfigured}
         status={store.syncStatus}
-        userEmail={store.userEmail}
         lastSyncedAt={store.lastSyncedAt}
         syncError={store.syncError}
         onClose={() => setSyncOpen(false)}
-        onSignIn={store.signIn}
-        onSignUp={store.signUp}
-        onSignOut={store.signOut}
         onForcePull={store.forcePullCloud}
         onForcePush={store.forcePushCloud}
+        onChangePin={store.changePin}
+        onLockDevice={store.lockDevice}
       />
       <Toast toast={toast} onDismiss={() => setToast(null)} />
     </div>

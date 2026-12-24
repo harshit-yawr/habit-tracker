@@ -75,7 +75,6 @@ interface MobileShellProps {
     stats: MetricMonthStats;
   }>;
   syncStatus: SyncStatus;
-  userEmail: string | null;
   hasSampleData: boolean;
   canUndo: boolean;
   canRedo: boolean;
@@ -136,7 +135,6 @@ export function MobileShell({
   monthCompletion,
   metricCards,
   syncStatus,
-  userEmail,
   hasSampleData,
   canUndo,
   canRedo,
@@ -367,7 +365,7 @@ export function MobileShell({
           </div>
 
           <div className="flex items-center gap-1">
-            <SyncBadge status={syncStatus} userEmail={userEmail} compact onClick={onOpenSync} />
+            <SyncBadge status={syncStatus} compact onClick={onOpenSync} />
 
             <button
               type="button"

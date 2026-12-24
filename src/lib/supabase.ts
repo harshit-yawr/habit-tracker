@@ -6,18 +6,36 @@ const publishableKey = (import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ??
 
 export const isSupabaseConfigured = Boolean(url && publishableKey);
 
-export const supabase: SupabaseClient | null =
+let activeClient: SupabaseClient | null = null;
+let activePin: string | null = null;
+
+/** Public unprivileged client for checking/verifying PIN status before unlocking. */
+export const baseClient: SupabaseClient | null =
   url && publishableKey
     ? createClient(url, publishableKey, {
-        auth: {
-          persistSession: true,
-          autoRefreshToken: true,
-          detectSessionInUrl: true,
-        },
-        realtime: {
-          params: {
-            eventsPerSecond: 10,
-          },
-        },
+        auth: { persistSession: false, autoRefreshToken: false },
       })
     : null;
+
+/** Return a Supabase client scoped with the unlocked device PIN header. */
+export function getSyncedClient(pin: string): SupabaseClient | null {
+  if (!url || !publishableKey) return null;
+  if (activeClient && activePin === pin) return activeClient;
+
+  activePin = pin;
+  activeClient = createClient(url, publishableKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: {
+      headers: { 'x-gridline-pin': pin },
+    },
+    realtime: {
+      params: { eventsPerSecond: 10 },
+    },
+  });
+  return activeClient;
+}
+
+export function clearSyncedClient(): void {
+  activeClient = null;
+  activePin = null;
+}
