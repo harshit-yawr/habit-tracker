@@ -1,9 +1,11 @@
 // Minimal offline shell cache for Gridline PWA (never caches Supabase API calls).
-const CACHE_NAME = 'gridline-shell-v1';
+const CACHE_NAME = 'gridline-shell-v2';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(['/', '/manifest.webmanifest', '/icon.svg']))
+    caches.open(CACHE_NAME).then((cache) =>
+      cache.addAll(['/', '/manifest.webmanifest', '/favicon.ico', '/icon.svg', '/icon-192.png'])
+    )
   );
   self.skipWaiting();
 });
