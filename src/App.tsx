@@ -60,6 +60,28 @@ export function App() {
   const todayKey = useMemo(() => getTodayDateKey(), []);
   const todayMonthKey = useMemo(() => toMonthKey(todayKey), [todayKey]);
 
+  // Earliest navigable month = join month (or earliest recorded data/sample month).
+  const minMonthKey = useMemo<MonthKey>(() => {
+    let min: MonthKey = state.joinedAtMonth ?? todayMonthKey;
+    for (const h of state.habits) {
+      if (h.createdAtMonth < min) min = h.createdAtMonth;
+    }
+    for (const m of state.metrics) {
+      if (m.createdAtMonth < min) min = m.createdAtMonth;
+    }
+    for (const dk of Object.keys(state.habitChecks)) {
+      const mk = toMonthKey(dk as DateKey);
+      if (mk < min) min = mk;
+    }
+    for (const dk of Object.keys(state.metricLogs)) {
+      const mk = toMonthKey(dk as DateKey);
+      if (mk < min) min = mk;
+    }
+    return min > todayMonthKey ? todayMonthKey : min;
+  }, [state.joinedAtMonth, state.habits, state.metrics, state.habitChecks, state.metricLogs, todayMonthKey]);
+
+  const maxMonthKey = todayMonthKey;
+
   const [monthKey, setMonthKey] = useState<MonthKey>(todayMonthKey);
   const [viewMode, setViewMode] = useState<ViewMode>('month');
   const [selectedWeekIndex, setSelectedWeekIndex] = useState<number>(() => {
@@ -166,18 +188,22 @@ export function App() {
     [state.habitChecks, state.metricLogs]
   );
 
-  const handleChangeMonth = useCallback((next: MonthKey) => {
-    setMonthKey(next);
-    setActiveCell(null);
-    setHighlightedDateKey(null);
-    const days = getMonthDays(next);
-    const todayInfo = days.find((d) => d.dateKey === todayKey);
-    if (todayInfo) {
-      setSelectedWeekIndex(todayInfo.weekIndex);
-    } else {
-      setSelectedWeekIndex(0);
-    }
-  }, [todayKey]);
+  const handleChangeMonth = useCallback(
+    (next: MonthKey) => {
+      if (next < minMonthKey || next > maxMonthKey) return;
+      setMonthKey(next);
+      setActiveCell(null);
+      setHighlightedDateKey(null);
+      const days = getMonthDays(next);
+      const todayInfo = days.find((d) => d.dateKey === todayKey);
+      if (todayInfo) {
+        setSelectedWeekIndex(todayInfo.weekIndex);
+      } else {
+        setSelectedWeekIndex(0);
+      }
+    },
+    [minMonthKey, maxMonthKey, todayKey]
+  );
 
   const handleJumpToday = useCallback(() => {
     setMonthKey(todayMonthKey);
@@ -364,6 +390,8 @@ export function App() {
           monthKey={monthKey}
           todayKey={todayKey}
           todayMonthKey={todayMonthKey}
+          minMonthKey={minMonthKey}
+          maxMonthKey={maxMonthKey}
           theme={state.theme}
           timeFormat={state.timeFormat}
           habits={visibleHabits}
@@ -426,6 +454,8 @@ export function App() {
           <TopBar
             monthKey={monthKey}
             todayMonthKey={todayMonthKey}
+            minMonthKey={minMonthKey}
+            maxMonthKey={maxMonthKey}
             viewMode={viewMode}
             theme={state.theme}
             timeFormat={state.timeFormat}

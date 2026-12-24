@@ -80,6 +80,10 @@ export function validateTrackerState(raw: unknown): TrackerStateV1 | null {
     version: 1,
     theme: raw.theme,
     timeFormat: raw.timeFormat,
+    joinedAtMonth:
+      typeof raw.joinedAtMonth === 'string' && isValidMonthKey(raw.joinedAtMonth)
+        ? raw.joinedAtMonth
+        : undefined,
     habits: raw.habits,
     metrics: raw.metrics,
     habitChecks,

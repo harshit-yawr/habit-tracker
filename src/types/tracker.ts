@@ -34,6 +34,7 @@ export interface TrackerStateV1 {
   version: 1;
   theme: 'light' | 'dark';
   timeFormat: '12h' | '24h';
+  joinedAtMonth?: MonthKey;
   habits: Habit[];
   metrics: Metric[];
   habitChecks: Record<DateKey, Record<string, true>>;

@@ -99,6 +99,7 @@ export function createInitialState(monthKey?: MonthKey): TrackerStateV1 {
     version: 1,
     theme: 'light',
     timeFormat: '12h',
+    joinedAtMonth: m,
     habits: createDefaultHabits(m),
     metrics: createDefaultMetrics(m),
     habitChecks: {},

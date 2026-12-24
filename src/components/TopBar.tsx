@@ -32,6 +32,8 @@ import {
 interface TopBarProps {
   monthKey: MonthKey;
   todayMonthKey: MonthKey;
+  minMonthKey: MonthKey;
+  maxMonthKey: MonthKey;
   viewMode: ViewMode;
   theme: 'light' | 'dark';
   timeFormat: '12h' | '24h';
@@ -63,6 +65,8 @@ interface TopBarProps {
 export function TopBar({
   monthKey,
   todayMonthKey,
+  minMonthKey,
+  maxMonthKey,
   viewMode,
   theme,
   timeFormat,
@@ -125,6 +129,10 @@ export function TopBar({
   }, []);
 
   const isCurrentMonth = monthKey === todayMonthKey;
+  const canGoPrev = monthKey > minMonthKey;
+  const canGoNext = monthKey < maxMonthKey;
+  const { year: minYear } = parseMonthKey(minMonthKey);
+  const { year: maxYear } = parseMonthKey(maxMonthKey);
 
   return (
     <header className="sticky top-0 z-30 h-14 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/92 backdrop-blur-md">
@@ -145,10 +153,11 @@ export function TopBar({
           <div className="relative flex items-center gap-1" ref={pickerRef}>
             <button
               type="button"
+              disabled={!canGoPrev}
               onClick={() => onChangeMonth(shiftMonth(monthKey, -1))}
-              title="Previous month ([)"
+              title={canGoPrev ? 'Previous month ([)' : 'Start of your tracking history'}
               aria-label="Previous month"
-              className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-30"
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
@@ -163,10 +172,11 @@ export function TopBar({
 
             <button
               type="button"
+              disabled={!canGoNext}
               onClick={() => onChangeMonth(shiftMonth(monthKey, 1))}
-              title="Next month (])"
+              title={canGoNext ? 'Next month (])' : 'Future months are locked'}
               aria-label="Next month"
-              className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:pointer-events-none disabled:opacity-30"
             >
               <ChevronRight className="h-4 w-4" />
             </button>
@@ -190,8 +200,9 @@ export function TopBar({
                 <div className="mb-2.5 flex items-center justify-between px-1">
                   <button
                     type="button"
+                    disabled={pickerYear <= minYear}
                     onClick={() => setPickerYear((y) => y - 1)}
-                    className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                    className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:pointer-events-none disabled:opacity-30"
                     aria-label="Previous year"
                   >
                     <ChevronLeft className="h-4 w-4" />
@@ -201,8 +212,9 @@ export function TopBar({
                   </span>
                   <button
                     type="button"
+                    disabled={pickerYear >= maxYear}
                     onClick={() => setPickerYear((y) => y + 1)}
-                    className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                    className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:pointer-events-none disabled:opacity-30"
                     aria-label="Next year"
                   >
                     <ChevronRight className="h-4 w-4" />
@@ -214,20 +226,24 @@ export function TopBar({
                     const mk = makeMonthKey(pickerYear, m);
                     const isSelected = pickerYear === activeYear && m === activeMonth;
                     const isTodayM = mk === todayMonthKey;
+                    const outOfRange = mk < minMonthKey || mk > maxMonthKey;
                     return (
                       <button
                         key={mk}
                         type="button"
+                        disabled={outOfRange}
                         onClick={() => {
                           onChangeMonth(mk);
                           setPickerOpen(false);
                         }}
                         className={`h-8 rounded-md text-[12px] font-medium transition-colors ${
-                          isSelected
-                            ? 'bg-[var(--accent)] text-white'
-                            : isTodayM
-                              ? 'bg-[var(--accent-soft)] text-[var(--accent)] hover:opacity-90'
-                              : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                          outOfRange
+                            ? 'cursor-not-allowed text-[var(--text-muted)] opacity-30'
+                            : isSelected
+                              ? 'bg-[var(--accent)] text-white'
+                              : isTodayM
+                                ? 'bg-[var(--accent-soft)] text-[var(--accent)] hover:opacity-90'
+                                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
                         }`}
                       >
                         {getShortMonthName(m)}

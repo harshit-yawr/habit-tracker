@@ -59,6 +59,8 @@ interface MobileShellProps {
   monthKey: MonthKey;
   todayKey: DateKey;
   todayMonthKey: MonthKey;
+  minMonthKey: MonthKey;
+  maxMonthKey: MonthKey;
   theme: 'light' | 'dark';
   timeFormat: '12h' | '24h';
   habits: Habit[];
@@ -123,6 +125,8 @@ export function MobileShell({
   monthKey,
   todayKey,
   todayMonthKey,
+  minMonthKey,
+  maxMonthKey,
   theme,
   timeFormat,
   habits,
@@ -176,6 +180,11 @@ export function MobileShell({
   } | null>(null);
 
   const { year: activeYear, month: activeMonth } = parseMonthKey(monthKey);
+  const { year: minYear } = parseMonthKey(minMonthKey);
+  const { year: maxYear } = parseMonthKey(maxMonthKey);
+  const canGoPrev = monthKey > minMonthKey;
+  const canGoNext = monthKey < maxMonthKey;
+  const minDateKey = `${minMonthKey}-01` as DateKey;
   const [pickerYear, setPickerYear] = useState(activeYear);
   const menuRef = useRef<HTMLDivElement>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
@@ -214,9 +223,10 @@ export function MobileShell({
         done,
         isToday: dk === todayKey,
         isFuture: dk > todayKey,
+        isBeforeJoin: dk < minDateKey,
       };
     });
-  }, [selectedDate, habits, habitChecks, todayKey]);
+  }, [selectedDate, habits, habitChecks, todayKey, minDateKey]);
 
   const seriesByDate = useMemo(() => {
     const map = new Map<DateKey, DailyCompletionPoint>();
@@ -241,7 +251,7 @@ export function MobileShell({
   const isEmpty = Object.keys(habitChecks).length === 0 && Object.keys(metricLogs).length === 0;
 
   const handleSelectDate = (dk: DateKey) => {
-    if (dk > todayKey) return;
+    if (dk > todayKey || dk < minDateKey) return;
     haptic(6);
     setSelectedDate(dk);
     const mk = toMonthKey(dk);
@@ -316,16 +326,18 @@ export function MobileShell({
                 <div className="mb-2 flex items-center justify-between">
                   <button
                     type="button"
+                    disabled={pickerYear <= minYear}
                     onClick={() => setPickerYear((y) => y - 1)}
-                    className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                    className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-30"
                   >
                     <ChevronLeft className="h-4 w-4" />
                   </button>
                   <span className="font-mono-num text-[13px] font-semibold">{pickerYear}</span>
                   <button
                     type="button"
+                    disabled={pickerYear >= maxYear}
                     onClick={() => setPickerYear((y) => y + 1)}
-                    className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
+                    className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] disabled:opacity-30"
                   >
                     <ChevronRight className="h-4 w-4" />
                   </button>
@@ -336,10 +348,12 @@ export function MobileShell({
                     const mk = makeMonthKey(pickerYear, m);
                     const isSelected = pickerYear === activeYear && m === activeMonth;
                     const isTodayM = mk === todayMonthKey;
+                    const outOfRange = mk < minMonthKey || mk > maxMonthKey;
                     return (
                       <button
                         key={mk}
                         type="button"
+                        disabled={outOfRange}
                         onClick={() => {
                           onChangeMonth(mk);
                           const days = getMonthDays(mk);
@@ -349,11 +363,13 @@ export function MobileShell({
                           setPickerOpen(false);
                         }}
                         className={`h-8 rounded-md text-[12px] font-medium ${
-                          isSelected
-                            ? 'bg-[var(--accent)] text-white'
-                            : isTodayM
-                              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                              : 'text-[var(--text-secondary)]'
+                          outOfRange
+                            ? 'cursor-not-allowed text-[var(--text-muted)] opacity-30'
+                            : isSelected
+                              ? 'bg-[var(--accent)] text-white'
+                              : isTodayM
+                                ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                : 'text-[var(--text-secondary)]'
                         }`}
                       >
                         {getShortMonthName(m)}
@@ -600,14 +616,15 @@ export function MobileShell({
             <div className="flex items-center justify-between gap-1 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-sheet)] p-1.5">
               {stripDays.map((d) => {
                 const selected = d.dateKey === selectedDate;
+                const locked = d.isFuture || d.isBeforeJoin;
                 return (
                   <button
                     key={d.dateKey}
                     type="button"
-                    disabled={d.isFuture}
+                    disabled={locked}
                     onClick={() => handleSelectDate(d.dateKey)}
                     className={`flex flex-1 flex-col items-center gap-1 rounded-xl py-2 transition-all ${
-                      d.isFuture
+                      locked
                         ? 'cursor-not-allowed opacity-30 text-[var(--text-muted)]'
                         : selected
                           ? 'bg-[var(--text-primary)] text-[var(--bg-canvas)] shadow-sm active:scale-95'
@@ -1075,16 +1092,18 @@ export function MobileShell({
             <div className="flex items-center justify-between px-1">
               <button
                 type="button"
+                disabled={!canGoPrev}
                 onClick={() => onChangeMonth(shiftMonth(monthKey, -1))}
-                className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-sheet)]"
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-sheet)] disabled:opacity-30"
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
               <span className="text-[14px] font-semibold">{getMonthLabel(monthKey)}</span>
               <button
                 type="button"
+                disabled={!canGoNext}
                 onClick={() => onChangeMonth(shiftMonth(monthKey, 1))}
-                className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-sheet)]"
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-sheet)] disabled:opacity-30"
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
@@ -1143,16 +1162,18 @@ export function MobileShell({
             <div className="flex items-center justify-between px-1">
               <button
                 type="button"
+                disabled={!canGoPrev}
                 onClick={() => onChangeMonth(shiftMonth(monthKey, -1))}
-                className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-sheet)]"
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-sheet)] disabled:opacity-30"
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
               <span className="text-[14px] font-semibold">{getMonthLabel(monthKey)}</span>
               <button
                 type="button"
+                disabled={!canGoNext}
                 onClick={() => onChangeMonth(shiftMonth(monthKey, 1))}
-                className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-sheet)]"
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-sheet)] disabled:opacity-30"
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
