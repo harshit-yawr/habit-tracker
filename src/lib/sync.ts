@@ -410,3 +410,87 @@ export async function clearAllRemoteLogs(pin: string): Promise<void> {
   if (cRes.error) throw cRes.error;
   if (lRes.error) throw lRes.error;
 }
+
+export interface CloudBackupMeta {
+  backedUpAt: string;
+  habitCount: number;
+  checkDayCount: number;
+  metricDayCount: number;
+}
+
+/** Save a single full backup snapshot in Supabase (always replaces the previous backup). */
+export async function saveCloudBackup(
+  pin: string,
+  state: TrackerStateV1
+): Promise<CloudBackupMeta> {
+  const client = getSyncedClient(pin);
+  if (!client) throw new Error('Supabase is not configured.');
+  const backedUpAt = new Date().toISOString();
+  const habitCount = state.habits.length;
+  const checkDayCount = Object.keys(state.habitChecks).length;
+  const metricDayCount = Object.keys(state.metricLogs).length;
+
+  const { error } = await client.from('gridline_backup').upsert({
+    id: 1,
+    snapshot: state,
+    habit_count: habitCount,
+    check_day_count: checkDayCount,
+    metric_day_count: metricDayCount,
+    backed_up_at: backedUpAt,
+  });
+  if (error) throw error;
+  return { backedUpAt, habitCount, checkDayCount, metricDayCount };
+}
+
+export async function fetchCloudBackupMeta(pin: string): Promise<CloudBackupMeta | null> {
+  const client = getSyncedClient(pin);
+  if (!client) return null;
+  const { data, error } = await client
+    .from('gridline_backup')
+    .select('backed_up_at, habit_count, check_day_count, metric_day_count')
+    .eq('id', 1)
+    .maybeSingle();
+  if (error || !data) return null;
+  return {
+    backedUpAt: data.backed_up_at as string,
+    habitCount: data.habit_count as number,
+    checkDayCount: data.check_day_count as number,
+    metricDayCount: data.metric_day_count as number,
+  };
+}
+
+export async function fetchCloudBackupSnapshot(
+  pin: string
+): Promise<{ snapshot: unknown; meta: CloudBackupMeta } | null> {
+  const client = getSyncedClient(pin);
+  if (!client) throw new Error('Supabase is not configured.');
+  const { data, error } = await client
+    .from('gridline_backup')
+    .select('snapshot, backed_up_at, habit_count, check_day_count, metric_day_count')
+    .eq('id', 1)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+  return {
+    snapshot: data.snapshot,
+    meta: {
+      backedUpAt: data.backed_up_at as string,
+      habitCount: data.habit_count as number,
+      checkDayCount: data.check_day_count as number,
+      metricDayCount: data.metric_day_count as number,
+    },
+  };
+}
+
+/** Fully replace remote live tables with a restored state (deletes stale rows first). */
+export async function replaceAllRemoteState(pin: string, state: TrackerStateV1): Promise<void> {
+  const client = getSyncedClient(pin);
+  if (!client) return;
+  await Promise.all([
+    client.from('gridline_habit_checks').delete().neq('date_key', ''),
+    client.from('gridline_metric_logs').delete().neq('date_key', ''),
+    client.from('gridline_habits').delete().neq('id', ''),
+    client.from('gridline_metrics').delete().neq('id', ''),
+  ]);
+  await pushFullCloudState(pin, state);
+}

@@ -7,10 +7,12 @@ import {
   KeyRound,
   Loader2,
   Lock,
+  RotateCcw,
+  Save,
   Smartphone,
   X,
 } from 'lucide-react';
-import type { SyncStatus } from '../lib/sync';
+import type { CloudBackupMeta, SyncStatus } from '../lib/sync';
 
 interface SyncModalProps {
   open: boolean;
@@ -18,9 +20,12 @@ interface SyncModalProps {
   status: SyncStatus;
   lastSyncedAt: string | null;
   syncError: string | null;
+  cloudBackup: CloudBackupMeta | null;
   onClose: () => void;
   onForcePull: () => Promise<void>;
   onForcePush: () => Promise<void>;
+  onBackupNow: () => Promise<CloudBackupMeta>;
+  onRestoreBackup: () => Promise<CloudBackupMeta | null>;
   onChangePin: (oldPin: string, newPin: string) => Promise<{ ok: boolean; error?: string }>;
   onLockDevice: () => void;
 }
@@ -31,9 +36,12 @@ export function SyncModal({
   status,
   lastSyncedAt,
   syncError,
+  cloudBackup,
   onClose,
   onForcePull,
   onForcePush,
+  onBackupNow,
+  onRestoreBackup,
   onChangePin,
   onLockDevice,
 }: SyncModalProps) {
@@ -165,6 +173,68 @@ export function SyncModal({
                 {notice}
               </p>
             )}
+
+            {/* Single replaceable cloud backup */}
+            <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/55 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                  Cloud Backup
+                </span>
+                <span className="text-[10.5px] text-[var(--text-muted)]">
+                  Replaces previous
+                </span>
+              </div>
+              <p className="mt-1 font-mono-num text-[11px] text-[var(--text-secondary)]">
+                {cloudBackup
+                  ? `Saved ${new Date(cloudBackup.backedUpAt).toLocaleString()} · ${cloudBackup.habitCount} habits · ${cloudBackup.checkDayCount}d`
+                  : 'No cloud backup saved yet'}
+              </p>
+              <div className="mt-2.5 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    setError(null);
+                    try {
+                      await onBackupNow();
+                      setNotice('Backup saved (replaced previous one).');
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : 'Backup failed.');
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="flex h-9 items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] text-[12px] font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                >
+                  {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                  Back up now
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || !cloudBackup}
+                  onClick={async () => {
+                    if (!window.confirm('Restore your saved backup? This replaces current live data on both Phone & PC (you can Undo right after).')) {
+                      return;
+                    }
+                    setBusy(true);
+                    setError(null);
+                    try {
+                      const restored = await onRestoreBackup();
+                      setNotice(restored ? 'Restored saved backup on all devices.' : 'No backup found.');
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : 'Restore failed.');
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="flex h-9 items-center justify-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-sheet)] text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Restore backup
+                </button>
+              </div>
+            </div>
 
             <div className="grid grid-cols-2 gap-2">
               <button

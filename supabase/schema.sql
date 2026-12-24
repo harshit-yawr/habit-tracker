@@ -211,3 +211,20 @@ create policy "gridline_metric_logs_pin" on public.gridline_metric_logs
   for all to anon, authenticated
   using (private.gridline_has_valid_pin())
   with check (private.gridline_has_valid_pin());
+
+create table if not exists public.gridline_backup (
+  id smallint primary key check (id = 1),
+  snapshot jsonb not null,
+  habit_count integer not null default 0,
+  check_day_count integer not null default 0,
+  metric_day_count integer not null default 0,
+  backed_up_at timestamptz not null default now()
+);
+
+alter table public.gridline_backup enable row level security;
+grant select, insert, update, delete on public.gridline_backup to anon, authenticated;
+
+create policy "gridline_backup_pin" on public.gridline_backup
+  for all to anon, authenticated
+  using (private.gridline_has_valid_pin())
+  with check (private.gridline_has_valid_pin());

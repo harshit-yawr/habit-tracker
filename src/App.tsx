@@ -284,10 +284,10 @@ export function App() {
 
   const handleExportJson = useCallback(() => {
     const json = exportStateAsJson(state);
-    triggerFileDownload(`gridline-backup-${todayKey}.json`, json, 'application/json');
+    triggerFileDownload('gridline-backup.json', json, 'application/json');
     store.markExported();
-    showToast('Downloaded JSON backup');
-  }, [state, todayKey, store, showToast]);
+    showToast('Saved gridline-backup.json');
+  }, [state, store, showToast]);
 
   const handleTriggerImport = useCallback(() => {
     fileInputRef.current?.click();
@@ -658,6 +658,8 @@ export function App() {
         archivedHabits={archivedHabits}
         archivedMetrics={archivedMetrics}
         lastExportedAt={state.lastExportedAt}
+        cloudBackup={store.cloudBackup}
+        cloudEnabled={store.isSupabaseConfigured}
         onClose={() => setArchiveOpen(false)}
         onRestoreHabit={(id) => {
           store.restoreHabit(id);
@@ -669,6 +671,25 @@ export function App() {
           showToast('Tracker restored');
         }}
         onDeleteMetric={handleDeleteMetric}
+        onBackupNow={async () => {
+          try {
+            await store.backupNow();
+            showToast('Cloud backup saved (replaced old one)');
+          } catch (err) {
+            showToast(err instanceof Error ? err.message : 'Backup failed');
+          }
+        }}
+        onRestoreCloudBackup={async () => {
+          if (!window.confirm('Restore your saved backup? This replaces current live data (you can Undo right after).')) {
+            return;
+          }
+          try {
+            const meta = await store.restoreCloudBackup();
+            showToast(meta ? 'Backup restored' : 'No backup found', meta ? 'Undo' : undefined, meta ? store.undo : undefined);
+          } catch (err) {
+            showToast(err instanceof Error ? err.message : 'Restore failed');
+          }
+        }}
         onExportCsv={handleExportCsv}
         onExportJson={handleExportJson}
         onImportJson={handleTriggerImport}
@@ -681,9 +702,12 @@ export function App() {
         status={store.syncStatus}
         lastSyncedAt={store.lastSyncedAt}
         syncError={store.syncError}
+        cloudBackup={store.cloudBackup}
         onClose={() => setSyncOpen(false)}
         onForcePull={store.forcePullCloud}
         onForcePush={store.forcePushCloud}
+        onBackupNow={store.backupNow}
+        onRestoreBackup={store.restoreCloudBackup}
         onChangePin={store.changePin}
         onLockDevice={store.lockDevice}
       />

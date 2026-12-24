@@ -21,6 +21,8 @@ import {
   deleteHabitRow,
   deleteMetricRow,
   deriveChannelId,
+  fetchCloudBackupMeta,
+  fetchCloudBackupSnapshot,
   fetchCloudState,
   PIN_STORAGE_KEY,
   pushFullCloudState,
@@ -31,6 +33,9 @@ import {
   pushMetricRow,
   pushMetricsBatch,
   pushPreferences,
+  replaceAllRemoteState,
+  saveCloudBackup,
+  type CloudBackupMeta,
   type SyncStatus,
 } from '../lib/sync';
 
@@ -92,6 +97,7 @@ export function useTrackerStore() {
   );
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [cloudBackup, setCloudBackup] = useState<CloudBackupMeta | null>(null);
   const inflightWritesRef = useRef(0);
   const channelRef = useRef<RealtimeChannel | null>(null);
   const deviceIdRef = useRef<string>(makeId('dev'));
@@ -210,6 +216,12 @@ export function useTrackerStore() {
       setSyncStatus('error');
     });
 
+    fetchCloudBackupMeta(pin)
+      .then((meta) => {
+        if (!cancelled) setCloudBackup(meta);
+      })
+      .catch(() => {});
+
     deriveChannelId(pin).then((channelName) => {
       if (cancelled) return;
       const channel = client
@@ -298,6 +310,34 @@ export function useTrackerStore() {
   const commitPref = useCallback((updater: (prev: TrackerStateV1) => TrackerStateV1) => {
     setState(updater);
   }, []);
+
+  const backupNow = useCallback(async (): Promise<CloudBackupMeta> => {
+    const activePin = pinRef.current;
+    if (!activePin || !isSupabaseConfigured) {
+      throw new Error('Unlock cloud sync first to save a cloud backup.');
+    }
+    const meta = await saveCloudBackup(activePin, stateRef.current);
+    setCloudBackup(meta);
+    commitPref((prev) => ({ ...prev, lastExportedAt: meta.backedUpAt }));
+    return meta;
+  }, [commitPref]);
+
+  const restoreCloudBackup = useCallback(async (): Promise<CloudBackupMeta | null> => {
+    const activePin = pinRef.current;
+    if (!activePin || !isSupabaseConfigured) {
+      throw new Error('Unlock cloud sync first to restore a cloud backup.');
+    }
+    const res = await fetchCloudBackupSnapshot(activePin);
+    if (!res) return null;
+    const validated = validateTrackerState(res.snapshot);
+    if (!validated) {
+      throw new Error('Saved backup snapshot is invalid.');
+    }
+    commit(() => validated);
+    await runCloudWrite((p) => replaceAllRemoteState(p, validated));
+    setCloudBackup(res.meta);
+    return res.meta;
+  }, [commit, runCloudWrite]);
 
   const undo = useCallback(() => {
     setHistory((h) => {
@@ -702,11 +742,14 @@ export function useTrackerStore() {
     syncStatus,
     lastSyncedAt,
     syncError,
+    cloudBackup,
     unlockWithPin,
     lockDevice,
     changePin: handleChangePin,
     forcePullCloud,
     forcePushCloud,
+    backupNow,
+    restoreCloudBackup,
     undo,
     redo,
     toggleTheme,

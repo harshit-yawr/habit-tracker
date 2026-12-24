@@ -1,17 +1,22 @@
 import { useEffect } from 'react';
-import { Download, FileSpreadsheet, RotateCcw, Trash2, Upload, X } from 'lucide-react';
+import { Download, FileSpreadsheet, RotateCcw, Save, Trash2, Upload, X } from 'lucide-react';
 import type { Habit, Metric } from '../types/tracker';
+import type { CloudBackupMeta } from '../lib/sync';
 
 interface ArchiveDrawerProps {
   open: boolean;
   archivedHabits: Habit[];
   archivedMetrics: Metric[];
   lastExportedAt?: string;
+  cloudBackup: CloudBackupMeta | null;
+  cloudEnabled: boolean;
   onClose: () => void;
   onRestoreHabit: (id: string) => void;
   onDeleteHabit: (id: string) => void;
   onRestoreMetric: (id: string) => void;
   onDeleteMetric: (id: string) => void;
+  onBackupNow: () => Promise<void>;
+  onRestoreCloudBackup: () => Promise<void>;
   onExportCsv: () => void;
   onExportJson: () => void;
   onImportJson: () => void;
@@ -22,11 +27,15 @@ export function ArchiveDrawer({
   archivedHabits,
   archivedMetrics,
   lastExportedAt,
+  cloudBackup,
+  cloudEnabled,
   onClose,
   onRestoreHabit,
   onDeleteHabit,
   onRestoreMetric,
   onDeleteMetric,
+  onBackupNow,
+  onRestoreCloudBackup,
   onExportCsv,
   onExportJson,
   onImportJson,
@@ -74,24 +83,45 @@ export function ArchiveDrawer({
           {/* Backup Controls */}
           <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/50 p-3.5">
             <div className="text-[12px] font-semibold text-[var(--text-primary)]">
-              Local-first storage
+              Backup & Export
             </div>
             <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--text-muted)]">
-              All habits and logs stay inside your browser. Export a JSON snapshot occasionally for safekeeping or CSV for Excel.
+              One-click cloud backup always replaces the previous snapshot so you never pile up old duplicates.
             </p>
-            {lastExportedAt && (
+            {(cloudBackup?.backedUpAt || lastExportedAt) && (
               <p className="mt-2 font-mono-num text-[10.5px] text-[var(--text-secondary)]">
-                Last backup: {new Date(lastExportedAt).toLocaleString()}
+                Last backup: {new Date(cloudBackup?.backedUpAt ?? lastExportedAt!).toLocaleString()}
               </p>
             )}
             <div className="mt-3 flex flex-col gap-1.5">
+              {cloudEnabled && (
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void onBackupNow()}
+                    className="flex h-8 items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] text-[12px] font-semibold text-white hover:opacity-90"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    Back up now
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!cloudBackup}
+                    onClick={() => void onRestoreCloudBackup()}
+                    className="flex h-8 items-center justify-center gap-1.5 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-sheet)] text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-45"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Restore
+                  </button>
+                </div>
+              )}
               <button
                 type="button"
                 onClick={onExportJson}
                 className="flex h-8 w-full items-center justify-center gap-2 rounded-lg bg-[var(--text-primary)] text-[12px] font-medium text-[var(--bg-canvas)] hover:opacity-90"
               >
                 <Download className="h-3.5 w-3.5" />
-                Download JSON backup
+                Save gridline-backup.json
               </button>
               <div className="grid grid-cols-2 gap-1.5">
                 <button
