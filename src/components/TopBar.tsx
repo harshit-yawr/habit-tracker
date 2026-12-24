@@ -19,6 +19,8 @@ import {
   Upload,
 } from 'lucide-react';
 import type { MonthKey, ViewMode } from '../types/tracker';
+import type { SyncStatus } from '../lib/sync';
+import { SyncBadge } from './SyncBadge';
 import {
   getMonthLabel,
   getShortMonthName,
@@ -37,6 +39,9 @@ interface TopBarProps {
   canUndo: boolean;
   canRedo: boolean;
   archivedCount: number;
+  syncStatus: SyncStatus;
+  userEmail: string | null;
+  onOpenSync: () => void;
   onChangeMonth: (next: MonthKey) => void;
   onJumpToday: () => void;
   onChangeViewMode: (mode: ViewMode) => void;
@@ -66,6 +71,9 @@ export function TopBar({
   canUndo,
   canRedo,
   archivedCount,
+  syncStatus,
+  userEmail,
+  onOpenSync,
   onChangeMonth,
   onJumpToday,
   onChangeViewMode,
@@ -236,6 +244,8 @@ export function TopBar({
 
         {/* Right: View toggle + Quick add + Utilities */}
         <div className="flex items-center gap-2">
+          <SyncBadge status={syncStatus} userEmail={userEmail} onClick={onOpenSync} />
+
           {/* Month / Week segmented toggle */}
           <div className="flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-0.5">
             {(['month', 'week'] as const).map((mode) => (

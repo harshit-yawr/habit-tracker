@@ -1,0 +1,24 @@
+{
+  "name": "Gridline — Habit Tracker",
+  "short_name": "Gridline",
+  "description": "Minimal monthly habit tracker with live Phone & PC sync, interactive check-ins, and colorful graphs.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FAF9F6",
+  "theme_color": "#10B981",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-maskable.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Monitor, Sparkles, X } from 'lucide-react';
+import { Sparkles, X } from 'lucide-react';
 import type { ActiveCell, DateKey, Habit, Metric, MonthKey, ToastMessage, ViewMode } from './types/tracker';
 import {
   getMonthDays,
@@ -33,11 +33,28 @@ import { HabitModal } from './components/HabitModal';
 import { MetricModal } from './components/MetricModal';
 import { ArchiveDrawer } from './components/ArchiveDrawer';
 import { ShortcutsModal } from './components/ShortcutsModal';
+import { SyncModal } from './components/SyncModal';
+import { MobileShell } from './components/MobileShell';
 import { Toast } from './components/Toast';
+
+function useIsMobile(breakpoint = 900): boolean {
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < breakpoint : false
+  );
+  useEffect(() => {
+    const mq = window.matchMedia(`(max-width: ${breakpoint - 1}px)`);
+    const update = () => setIsMobile(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, [breakpoint]);
+  return isMobile;
+}
 
 export function App() {
   const store = useTrackerStore();
   const { state } = store;
+  const isMobile = useIsMobile(900);
 
   const todayKey = useMemo(() => getTodayDateKey(), []);
   const todayMonthKey = useMemo(() => toMonthKey(todayKey), [todayKey]);
@@ -61,6 +78,7 @@ export function App() {
   const [editingMetric, setEditingMetric] = useState<Metric | null>(null);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [syncOpen, setSyncOpen] = useState(false);
   const [sampleDismissed, setSampleDismissed] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
@@ -232,7 +250,7 @@ export function App() {
         return;
       }
 
-      if (inEditable || habitModalOpen || metricModalOpen || archiveOpen || e.metaKey || e.ctrlKey || e.altKey) {
+      if (inEditable || habitModalOpen || metricModalOpen || archiveOpen || syncOpen || e.metaKey || e.ctrlKey || e.altKey) {
         return;
       }
 
@@ -252,7 +270,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [store, habitModalOpen, metricModalOpen, archiveOpen, monthKey, handleChangeMonth, handleJumpToday]);
+  }, [store, habitModalOpen, metricModalOpen, archiveOpen, syncOpen, monthKey, handleChangeMonth, handleJumpToday]);
 
   // Export & Import handlers
   const handleExportCsv = useCallback(() => {
@@ -335,57 +353,119 @@ export function App() {
         onChange={handleFileChange}
       />
 
-      {/* Subtle desktop-only notice below 960px */}
-      <div className="flex items-center justify-center gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-4 py-2 text-[12px] text-[var(--text-secondary)] lg:hidden">
-        <Monitor className="h-3.5 w-3.5 shrink-0" />
-        Gridline is designed for desktop screens (1280px+). Scroll horizontally to view all days.
-      </div>
+      {isMobile ? (
+        <MobileShell
+          monthKey={monthKey}
+          todayKey={todayKey}
+          todayMonthKey={todayMonthKey}
+          theme={state.theme}
+          timeFormat={state.timeFormat}
+          habits={visibleHabits}
+          metrics={visibleMetrics}
+          habitChecks={state.habitChecks}
+          metricLogs={state.metricLogs}
+          habitStatsMap={habitStatsMap}
+          metricStatsMap={metricStatsMap}
+          dailyCompletionSeries={dailyCompletionSeries}
+          monthCompletion={monthCompletion}
+          metricCards={metricCards}
+          syncStatus={store.syncStatus}
+          userEmail={store.userEmail}
+          hasSampleData={Boolean(state.hasSampleData)}
+          canUndo={store.canUndo}
+          canRedo={store.canRedo}
+          archivedCount={archivedHabits.length + archivedMetrics.length}
+          onOpenSync={() => setSyncOpen(true)}
+          onToggleTheme={store.toggleTheme}
+          onToggleTimeFormat={store.toggleTimeFormat}
+          onUndo={store.undo}
+          onRedo={store.redo}
+          onExportCsv={handleExportCsv}
+          onExportJson={handleExportJson}
+          onImportJson={handleTriggerImport}
+          onOpenArchive={() => setArchiveOpen(true)}
+          onClearMonth={handleClearMonth}
+          onChangeMonth={handleChangeMonth}
+          onToggleHabit={store.toggleHabitCheck}
+          onSetMetricValue={store.setMetricValue}
+          onQuickAddHabit={(name) => store.addHabit({ name, createdAtMonth: monthKey })}
+          onEditHabit={(habit) => {
+            setEditingHabit(habit);
+            setHabitModalOpen(true);
+          }}
+          onReorderHabits={store.reorderHabits}
+          onOpenAddHabit={() => {
+            setEditingHabit(null);
+            setHabitModalOpen(true);
+          }}
+          onOpenAddMetric={() => {
+            setEditingMetric(null);
+            setMetricModalOpen(true);
+          }}
+          onEditMetric={(metric) => {
+            setEditingMetric(metric);
+            setMetricModalOpen(true);
+          }}
+          onReorderMetrics={store.reorderMetrics}
+          onLoadSample={() => {
+            store.loadSampleData(monthKey);
+            showToast('Loaded sample month preview', 'Clear', store.clearSampleData);
+          }}
+          onClearSample={() => {
+            store.clearSampleData();
+            showToast('Cleared sample data', 'Undo', store.undo);
+          }}
+        />
+      ) : (
+        <>
+          <TopBar
+            monthKey={monthKey}
+            todayMonthKey={todayMonthKey}
+            viewMode={viewMode}
+            theme={state.theme}
+            timeFormat={state.timeFormat}
+            hasSampleData={Boolean(state.hasSampleData)}
+            canUndo={store.canUndo}
+            canRedo={store.canRedo}
+            archivedCount={archivedHabits.length + archivedMetrics.length}
+            syncStatus={store.syncStatus}
+            userEmail={store.userEmail}
+            onOpenSync={() => setSyncOpen(true)}
+            onChangeMonth={handleChangeMonth}
+            onJumpToday={handleJumpToday}
+            onChangeViewMode={setViewMode}
+            onOpenAddHabit={() => {
+              setEditingHabit(null);
+              setHabitModalOpen(true);
+            }}
+            onOpenAddMetric={() => {
+              setEditingMetric(null);
+              setMetricModalOpen(true);
+            }}
+            onToggleTheme={store.toggleTheme}
+            onToggleTimeFormat={store.toggleTimeFormat}
+            onUndo={store.undo}
+            onRedo={store.redo}
+            onExportCsv={handleExportCsv}
+            onExportJson={handleExportJson}
+            onImportJson={handleTriggerImport}
+            onOpenArchive={() => setArchiveOpen(true)}
+            onOpenShortcuts={() => setShortcutsOpen(true)}
+            onLoadSample={() => {
+              store.loadSampleData(monthKey);
+              showToast('Loaded sample month preview', 'Clear', store.clearSampleData);
+            }}
+            onClearSample={() => {
+              store.clearSampleData();
+              showToast('Cleared sample data', 'Undo', store.undo);
+            }}
+            onClearMonth={handleClearMonth}
+          />
 
-      <TopBar
-        monthKey={monthKey}
-        todayMonthKey={todayMonthKey}
-        viewMode={viewMode}
-        theme={state.theme}
-        timeFormat={state.timeFormat}
-        hasSampleData={Boolean(state.hasSampleData)}
-        canUndo={store.canUndo}
-        canRedo={store.canRedo}
-        archivedCount={archivedHabits.length + archivedMetrics.length}
-        onChangeMonth={handleChangeMonth}
-        onJumpToday={handleJumpToday}
-        onChangeViewMode={setViewMode}
-        onOpenAddHabit={() => {
-          setEditingHabit(null);
-          setHabitModalOpen(true);
-        }}
-        onOpenAddMetric={() => {
-          setEditingMetric(null);
-          setMetricModalOpen(true);
-        }}
-        onToggleTheme={store.toggleTheme}
-        onToggleTimeFormat={store.toggleTimeFormat}
-        onUndo={store.undo}
-        onRedo={store.redo}
-        onExportCsv={handleExportCsv}
-        onExportJson={handleExportJson}
-        onImportJson={handleTriggerImport}
-        onOpenArchive={() => setArchiveOpen(true)}
-        onOpenShortcuts={() => setShortcutsOpen(true)}
-        onLoadSample={() => {
-          store.loadSampleData(monthKey);
-          showToast('Loaded sample month preview', 'Clear', store.clearSampleData);
-        }}
-        onClearSample={() => {
-          store.clearSampleData();
-          showToast('Cleared sample data', 'Undo', store.undo);
-        }}
-        onClearMonth={handleClearMonth}
-      />
-
-      <main
-        key={monthKey}
-        className="animate-month-in mx-auto flex max-w-[1680px] flex-col gap-5 px-5 py-5 pb-12"
-      >
+          <main
+            key={monthKey}
+            className="animate-month-in mx-auto flex max-w-[1680px] flex-col gap-5 px-5 py-5 pb-12"
+          >
         {/* First-run subtle sample preview prompt */}
         {isCompletelyEmpty && !sampleDismissed && (
           <div className="flex items-center justify-between gap-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-sheet)] px-4 py-2.5 text-[12.5px]">
@@ -520,6 +600,8 @@ export function App() {
           }}
         />
       </main>
+        </>
+      )}
 
       <HabitModal
         open={habitModalOpen}
@@ -589,6 +671,20 @@ export function App() {
       />
 
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <SyncModal
+        open={syncOpen}
+        configured={store.isSupabaseConfigured}
+        status={store.syncStatus}
+        userEmail={store.userEmail}
+        lastSyncedAt={store.lastSyncedAt}
+        syncError={store.syncError}
+        onClose={() => setSyncOpen(false)}
+        onSignIn={store.signIn}
+        onSignUp={store.signUp}
+        onSignOut={store.signOut}
+        onForcePull={store.forcePullCloud}
+        onForcePush={store.forcePushCloud}
+      />
       <Toast toast={toast} onDismiss={() => setToast(null)} />
     </div>
   );

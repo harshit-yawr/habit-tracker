@@ -230,3 +230,12 @@ input[type='number'] {
 .recharts-surface:focus {
   outline: none;
 }
+
+/* Hide scrollbars inside horizontal preset chip strips */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
