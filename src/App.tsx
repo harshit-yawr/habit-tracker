@@ -188,6 +188,7 @@ export function App() {
 
   // Pulse helper for chart -> spreadsheet click-to-jump
   const triggerCellJump = useCallback((cell: ActiveCell) => {
+    if (cell.dateKey > todayKey) return;
     if (viewMode === 'week') {
       const days = getMonthDays(monthKey);
       const weeks = getWeekGroups(days);
@@ -214,7 +215,7 @@ export function App() {
           : prev
       );
     }, 1900);
-  }, [monthKey, viewMode]);
+  }, [monthKey, viewMode, todayKey]);
 
   const handleFocusMetricFromKpi = useCallback((metricId: string) => {
     setFocusedMetricId(metricId);

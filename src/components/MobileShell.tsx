@@ -241,6 +241,7 @@ export function MobileShell({
   const isEmpty = Object.keys(habitChecks).length === 0 && Object.keys(metricLogs).length === 0;
 
   const handleSelectDate = (dk: DateKey) => {
+    if (dk > todayKey) return;
     haptic(6);
     setSelectedDate(dk);
     const mk = toMonthKey(dk);
@@ -603,13 +604,16 @@ export function MobileShell({
                   <button
                     key={d.dateKey}
                     type="button"
+                    disabled={d.isFuture}
                     onClick={() => handleSelectDate(d.dateKey)}
-                    className={`flex flex-1 flex-col items-center gap-1 rounded-xl py-2 transition-all active:scale-95 ${
-                      selected
-                        ? 'bg-[var(--text-primary)] text-[var(--bg-canvas)] shadow-sm'
-                        : d.isToday
-                          ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
-                          : 'text-[var(--text-secondary)]'
+                    className={`flex flex-1 flex-col items-center gap-1 rounded-xl py-2 transition-all ${
+                      d.isFuture
+                        ? 'cursor-not-allowed opacity-30 text-[var(--text-muted)]'
+                        : selected
+                          ? 'bg-[var(--text-primary)] text-[var(--bg-canvas)] shadow-sm active:scale-95'
+                          : d.isToday
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent)] active:scale-95'
+                            : 'text-[var(--text-secondary)] active:scale-95'
                     }`}
                   >
                     <span className="text-[10px] font-medium opacity-75">{d.weekday}</span>
@@ -1196,16 +1200,23 @@ export function MobileShell({
                       </button>
                       {monthDays.map((d) => {
                         const checked = Boolean(habitChecks[d.dateKey]?.[h.id]);
+                        const isFuture = d.dateKey > todayKey;
                         return (
                           <button
                             key={d.dateKey}
                             type="button"
+                            disabled={isFuture}
                             onClick={() => {
+                              if (isFuture) return;
                               haptic(8);
                               onToggleHabit(h.id, d.dateKey);
                             }}
                             className={`flex h-9 w-10 shrink-0 items-center justify-center border-l border-[var(--border-hairline)]/60 ${
-                              d.dateKey === todayKey ? 'bg-[var(--bg-today-col)]' : ''
+                              isFuture
+                                ? 'cursor-not-allowed opacity-30'
+                                : d.dateKey === todayKey
+                                  ? 'bg-[var(--bg-today-col)]'
+                                  : ''
                             }`}
                           >
                             <span
@@ -1269,13 +1280,16 @@ export function MobileShell({
                       </button>
                       {monthDays.map((d) => {
                         const val = metricLogs[d.dateKey]?.[m.id];
+                        const isFuture = d.dateKey > todayKey;
                         const isEditing =
+                          !isFuture &&
                           editingSheetCell?.metricId === m.id &&
                           editingSheetCell.dateKey === d.dateKey;
                         return (
                           <div
                             key={d.dateKey}
                             onClick={() => {
+                              if (isFuture) return;
                               if (!isEditing) {
                                 setEditingSheetCell({
                                   metricId: m.id,
@@ -1290,7 +1304,11 @@ export function MobileShell({
                               }
                             }}
                             className={`flex h-9 w-10 shrink-0 items-center justify-center border-l border-[var(--border-hairline)]/60 ${
-                              d.dateKey === todayKey ? 'bg-[var(--bg-today-col)]' : ''
+                              isFuture
+                                ? 'cursor-not-allowed opacity-30'
+                                : d.dateKey === todayKey
+                                  ? 'bg-[var(--bg-today-col)]'
+                                  : ''
                             }`}
                           >
                             {isEditing ? (

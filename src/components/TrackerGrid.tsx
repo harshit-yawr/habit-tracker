@@ -144,6 +144,7 @@ export function TrackerGrid({
 
   const handlePaintStart = useCallback(
     (habitId: string, dateKey: DateKey, targetChecked: boolean) => {
+      if (dateKey > todayKey) return;
       setEditingMetricCell(null);
       paintModeRef.current = targetChecked;
       const key = `${habitId}:${dateKey}`;
@@ -151,21 +152,25 @@ export function TrackerGrid({
       paintBufferRef.current.set(key, { habitId, dateKey, checked: targetChecked });
       setPaintPreview(new Map([[key, targetChecked]]));
     },
-    []
+    [todayKey]
   );
 
-  const handlePaintEnter = useCallback((habitId: string, dateKey: DateKey) => {
-    const mode = paintModeRef.current;
-    if (mode === null) return;
-    const key = `${habitId}:${dateKey}`;
-    if (paintBufferRef.current.get(key)?.checked === mode) return;
-    paintBufferRef.current.set(key, { habitId, dateKey, checked: mode });
-    setPaintPreview((prev) => {
-      const next = new Map(prev);
-      next.set(key, mode);
-      return next;
-    });
-  }, []);
+  const handlePaintEnter = useCallback(
+    (habitId: string, dateKey: DateKey) => {
+      if (dateKey > todayKey) return;
+      const mode = paintModeRef.current;
+      if (mode === null) return;
+      const key = `${habitId}:${dateKey}`;
+      if (paintBufferRef.current.get(key)?.checked === mode) return;
+      paintBufferRef.current.set(key, { habitId, dateKey, checked: mode });
+      setPaintPreview((prev) => {
+        const next = new Map(prev);
+        next.set(key, mode);
+        return next;
+      });
+    },
+    [todayKey]
+  );
 
   const handleFocusHabitCell = useCallback(
     (habitId: string, dateKey: DateKey) => {
@@ -285,6 +290,7 @@ export function TrackerGrid({
         moveFocus(e.shiftKey ? 'left' : 'right');
       } else if (e.key === ' ' || e.key === 'Enter') {
         e.preventDefault();
+        if (activeCell.dateKey > todayKey) return;
         if (activeCell.section === 'habit') {
           const isChecked = Boolean(habitChecks[activeCell.dateKey]?.[activeCell.id]);
           onPaintBatch([{ habitId: activeCell.id, dateKey: activeCell.dateKey, checked: !isChecked }]);
@@ -293,12 +299,14 @@ export function TrackerGrid({
         }
       } else if (e.key === 'Backspace' || e.key === 'Delete') {
         e.preventDefault();
+        if (activeCell.dateKey > todayKey) return;
         if (activeCell.section === 'habit') {
           onPaintBatch([{ habitId: activeCell.id, dateKey: activeCell.dateKey, checked: false }]);
         } else {
           onSetMetricValue(activeCell.id, activeCell.dateKey, null);
         }
       } else if (activeCell.section === 'metric' && /^[0-9.:]$/.test(e.key)) {
+        if (activeCell.dateKey > todayKey) return;
         e.preventDefault();
         handleStartMetricEdit(activeCell.id, activeCell.dateKey, e.key);
       }
@@ -309,6 +317,7 @@ export function TrackerGrid({
     activeCell,
     editingMetricCell,
     habitChecks,
+    todayKey,
     moveFocus,
     onPaintBatch,
     onSetMetricValue,

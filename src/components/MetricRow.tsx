@@ -203,6 +203,7 @@ export const MetricRow = memo(function MetricRow({
         const isPulsing = pulsingDateKey === d.dateKey;
         const isHighlighted = highlightedDateKey === d.dateKey;
         const isToday = d.dateKey === todayKey;
+        const isFuture = d.dateKey > todayKey;
         const met = value !== undefined ? isTargetMet(value, metric) : null;
 
         const bgClass = isHighlighted
@@ -218,14 +219,21 @@ export const MetricRow = memo(function MetricRow({
             key={d.dateKey}
             role="gridcell"
             aria-selected={isFocused}
+            aria-disabled={isFuture}
             data-cell-id={`metric:${metric.id}:${d.dateKey}`}
+            title={isFuture ? `${d.dateKey} (future date locked)` : undefined}
             onClick={() => {
+              if (isFuture) return;
               onFocusCell(metric.id, d.dateKey);
               if (!isEditing) onStartEdit(metric.id, d.dateKey);
             }}
-            className={`relative flex h-[34px] cursor-text items-center justify-center border-b border-[var(--border-hairline)] transition-colors ${bgClass} ${
+            className={`relative flex h-[34px] items-center justify-center border-b border-[var(--border-hairline)] transition-colors ${bgClass} ${
               d.isStartOfWeek ? 'border-l border-l-[var(--border-week)]' : 'border-l border-l-[var(--border-hairline)]/60'
-            } ${isFocused && !isEditing ? 'focus-cell' : ''} ${isPulsing ? 'animate-cell-pulse z-10' : ''} hover:bg-[var(--bg-cell-empty-hover)]`}
+            } ${isFocused && !isEditing ? 'focus-cell' : ''} ${isPulsing ? 'animate-cell-pulse z-10' : ''} ${
+              isFuture
+                ? 'cursor-not-allowed opacity-35'
+                : 'cursor-text hover:bg-[var(--bg-cell-empty-hover)]'
+            }`}
           >
             {isEditing ? (
               <input

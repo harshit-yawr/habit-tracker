@@ -54,21 +54,28 @@ export const CheckboxCell = memo(function CheckboxCell({
       aria-selected={isFocused}
       data-cell-id={`habit:${habitId}:${dateKey}`}
       onPointerDown={(e) => {
-        if (e.button !== 0) return;
+        if (e.button !== 0 || isFuture) return;
         e.preventDefault();
         if (!checked) setAnimKey((k) => k + 1);
         onFocusCell(habitId, dateKey);
         onPaintStart(habitId, dateKey, !checked);
       }}
       onPointerEnter={(e) => {
+        if (isFuture) return;
         if (e.buttons === 1) {
           if (!checked) setAnimKey((k) => k + 1);
           onPaintEnter(habitId, dateKey);
         }
       }}
-      className={`group/cell relative flex h-[34px] cursor-pointer items-center justify-center border-b border-[var(--border-hairline)] select-none transition-colors ${bgClass} ${
+      aria-disabled={isFuture}
+      title={isFuture ? `${dateKey} (future date locked)` : undefined}
+      className={`group/cell relative flex h-[34px] items-center justify-center border-b border-[var(--border-hairline)] select-none transition-colors ${bgClass} ${
         isStartOfWeek ? 'border-l border-l-[var(--border-week)]' : 'border-l border-l-[var(--border-hairline)]/60'
-      } ${isFocused ? 'focus-cell' : ''} ${isPulsing ? 'animate-cell-pulse z-10' : ''} hover:bg-[var(--bg-cell-empty-hover)]`}
+      } ${isFocused ? 'focus-cell' : ''} ${isPulsing ? 'animate-cell-pulse z-10' : ''} ${
+        isFuture
+          ? 'cursor-not-allowed opacity-35'
+          : 'cursor-pointer hover:bg-[var(--bg-cell-empty-hover)]'
+      }`}
     >
       <button
         type="button"

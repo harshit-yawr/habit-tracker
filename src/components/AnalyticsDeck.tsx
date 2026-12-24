@@ -254,8 +254,9 @@ export function AnalyticsDeck({
                 onClick={(state) => {
                   const idx = typeof state?.activeTooltipIndex === 'number' ? state.activeTooltipIndex : -1;
                   const pt = idx >= 0 ? activeSeries[idx] : undefined;
-                  if (pt && selectedHabit) onJumpToHabitCell(selectedHabit.id, pt.dateKey);
-                  else if (pt && habits[0]) onJumpToHabitCell(habits[0].id, pt.dateKey);
+                  if (!pt || pt.dateKey > todayKey) return;
+                  if (selectedHabit) onJumpToHabitCell(selectedHabit.id, pt.dateKey);
+                  else if (habits[0]) onJumpToHabitCell(habits[0].id, pt.dateKey);
                 }}
               >
                 <defs>

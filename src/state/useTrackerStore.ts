@@ -333,12 +333,14 @@ export function useTrackerStore() {
 
   const applyHabitCheckBatch = useCallback(
     (entries: Array<{ habitId: string; dateKey: DateKey; checked: boolean }>) => {
-      if (entries.length === 0) return;
+      const todayKey = getTodayDateKey();
+      const allowed = entries.filter((e) => e.dateKey <= todayKey);
+      if (allowed.length === 0) return;
       commit((prev) => {
         let changed = false;
         const nextChecks = { ...prev.habitChecks };
 
-        for (const { habitId, dateKey, checked } of entries) {
+        for (const { habitId, dateKey, checked } of allowed) {
           const existingDay = nextChecks[dateKey];
           const wasChecked = Boolean(existingDay?.[habitId]);
           if (wasChecked === checked) continue;
@@ -360,7 +362,7 @@ export function useTrackerStore() {
         if (!changed) return prev;
         return { ...prev, habitChecks: nextChecks };
       });
-      void runCloudWrite((activePin) => pushHabitCheckBatch(activePin, entries));
+      void runCloudWrite((activePin) => pushHabitCheckBatch(activePin, allowed));
     },
     [commit, runCloudWrite]
   );
@@ -375,6 +377,7 @@ export function useTrackerStore() {
 
   const setMetricValue = useCallback(
     (metricId: string, dateKey: DateKey, value: number | null) => {
+      if (dateKey > getTodayDateKey()) return;
       commit((prev) => {
         const existingDay = prev.metricLogs[dateKey];
         const current = existingDay?.[metricId];
